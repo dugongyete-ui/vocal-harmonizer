@@ -180,3 +180,85 @@ export function buildTuneRatios(
   }
   return out;
 }
+
+/* ============================================================================
+ * Analisis cache + segmentasi blok nada (editor "Correct Pitch").
+ * Blok = rangkaian frame bernada dengan midi dibulatkan sama (digabung bila
+ * berdekatan, seperti blob Melodyne). Index blok dipakai sebagai kunci koreksi.
+ * ========================================================================== */
+
+export interface PitchBlockFrames {
+  startFrame: number; // frame awal (inklusif)
+  endFrame: number; // frame akhir (eksklusif)
+  midi: number; // nada blok
+}
+
+export interface BlockBeat extends PitchBlockFrames {
+  i: number; // index blok
+  start: number; // beat awal
+  dur: number; // durasi beat
+}
+
+const ptCache = new Map<string, PitchTrack>();
+
+/** Pitch track per bufferId (di-cache — deteksi mahal, blok murah). */
+export function getPitchTrack(bufferId: string, buf: AudioBuffer): PitchTrack {
+  const hit = ptCache.get(bufferId);
+  if (hit) return hit;
+  const pt = smoothPitch(detectPitch(buf, 65, 700, 512, 2048), 5);
+  ptCache.set(bufferId, pt);
+  if (ptCache.size > 32) {
+    const oldest = ptCache.keys().next().value;
+    if (oldest !== undefined) ptCache.delete(oldest);
+  }
+  return pt;
+}
+
+export function midiToHz(m: number): number {
+  return 440 * Math.pow(2, (m - 69) / 12);
+}
+
+/** Pecah pitch track jadi blok nada (blob). */
+export function segmentBlocks(pt: PitchTrack): PitchBlockFrames[] {
+  const runs: PitchBlockFrames[] = [];
+  let cur: PitchBlockFrames | null = null;
+  for (let f = 0; f < pt.f0.length; f++) {
+    const hz = pt.f0[f];
+    const midi =
+      hz > 0 && pt.voiced[f] ? Math.round(69 + 12 * Math.log2(hz / 440)) : -1;
+    if (midi >= 0 && cur && cur.midi === midi) {
+      cur.endFrame = f + 1;
+    } else {
+      if (cur) runs.push(cur);
+      cur = midi >= 0 ? { startFrame: f, endFrame: f + 1, midi } : null;
+    }
+  }
+  if (cur) runs.push(cur);
+  // gabung blok midi sama yang terpisah gap kecil (vibrato / deteksi drop sesaat)
+  const merged: PitchBlockFrames[] = [];
+  for (const b of runs) {
+    const last = merged[merged.length - 1];
+    if (last && last.midi === b.midi && b.startFrame - last.endFrame <= 3) {
+      last.endFrame = b.endFrame;
+    } else {
+      merged.push(b);
+    }
+  }
+  return merged;
+}
+
+/** Konversi blok frame ke beat (untuk tampilan piano roll). */
+export function blocksToBeats(
+  runs: PitchBlockFrames[],
+  pt: PitchTrack,
+  bpm: number
+): BlockBeat[] {
+  const secPerFrame = pt.hop / pt.rate;
+  const spb = bpm / 60;
+  return runs.map((b, i) => ({
+    ...b,
+    i,
+    start: b.startFrame * secPerFrame * spb,
+    dur: (b.endFrame - b.startFrame) * secPerFrame * spb,
+  }));
+}

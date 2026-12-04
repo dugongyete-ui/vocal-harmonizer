@@ -70,3 +70,6 @@ agent-ctx/
 # audio test source & hasil export (data pribadi user, tidak untuk repo)
 public/test-src/
 public/output/
+# hasil render test (tidak untuk repo public)
+public/*.mp3
+public/*.wav

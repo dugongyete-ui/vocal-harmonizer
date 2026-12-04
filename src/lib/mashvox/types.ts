@@ -51,6 +51,10 @@ export interface AudioClipData {
   detuneCents: number;
   gain: number; // 0..1.5
   muted: boolean;
+  /* Correct pitch per blok (editor piano roll) */
+  corrections?: Record<string, number>; // index blok buffer ASLI -> nada MIDI target
+  corrAuto?: boolean; // blok tanpa koreksi ikut di-snap ke scale (Datarin)
+  corrStrength?: number; // 0..1 kekuatan koreksi
 }
 
 export interface MidiNote {
@@ -69,6 +73,7 @@ export interface MidiClipData {
   startBar: number;
   lengthBars: number;
   notes: MidiNote[];
+  chords?: (string | null)[]; // chord per bar (editor menyusun chord)
 }
 
 export interface HarmonyVoice {
@@ -184,6 +189,41 @@ export const NOTE_NAMES = [
   "A#",
   "B",
 ];
+
+/* ---------- Chord (editor menyusun chord) ---------- */
+export interface ChordQuality {
+  id: string;
+  label: string; // suffix nama chord, "" = mayor
+  steps: number[]; // interval dari root (semitone)
+}
+
+export const CHORD_QUALITIES: ChordQuality[] = [
+  { id: "maj", label: "", steps: [0, 4, 7] },
+  { id: "min", label: "m", steps: [0, 3, 7] },
+  { id: "7", label: "7", steps: [0, 4, 7, 10] },
+  { id: "maj7", label: "maj7", steps: [0, 4, 7, 11] },
+  { id: "m7", label: "m7", steps: [0, 3, 7, 10] },
+  { id: "sus4", label: "sus4", steps: [0, 5, 7] },
+];
+
+/** "F#m7" -> { root: 6, q } */
+export function parseChord(s: string): { root: number; q: ChordQuality } | null {
+  const m = /^([A-G])(#|b)?(maj7|m7|sus4|dim|m|7)?$/.exec(s);
+  if (!m) return null;
+  let root = NOTE_NAMES.indexOf(m[1]);
+  if (m[2] === "#") root = (root + 1) % 12;
+  if (m[2] === "b") root = (root + 11) % 12;
+  const q =
+    m[3] === "dim"
+      ? { id: "dim", label: "dim", steps: [0, 3, 6] }
+      : CHORD_QUALITIES.find((x) => x.label === (m[3] ?? "")) ?? CHORD_QUALITIES[0];
+  return { root, q };
+}
+
+/** { root: 5, min } -> "Fm" */
+export function formatChord(root: number, q: ChordQuality): string {
+  return NOTE_NAMES[((root % 12) + 12) % 12] + q.label;
+}
 
 export interface MashSettings {
   theme: "default" | "jembut";

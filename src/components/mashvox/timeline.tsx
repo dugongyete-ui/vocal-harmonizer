@@ -506,7 +506,7 @@ function PatBarButtons() {
       if (!procId) {
         useMash.setState({ toast: "Pitch tidak terdeteksi — rekaman perlu vokal yang jelas" });
       } else {
-        st.updateClip(c.id, { flatten: true, procBufferId: procId } as never);
+        st.updateClip(c.id, { flatten: true, procBufferId: procId, corrAuto: true } as never);
         useMash.setState({ toast: "Nada diluruskan ke scale (Datarin)" });
       }
     } finally {
@@ -523,7 +523,7 @@ function PatBarButtons() {
       if (!c.flatten) {
         const procId = await flattenClip(c.bufferId, st.settings.scale, 1);
         if (procId) {
-          st.updateClip(c.id, { flatten: true, procBufferId: procId } as never);
+          st.updateClip(c.id, { flatten: true, procBufferId: procId, corrAuto: true } as never);
         }
       }
       const voices = voicesFromPreset(preset as never, true);

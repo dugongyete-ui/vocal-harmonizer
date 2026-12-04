@@ -13,8 +13,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMash } from "@/lib/mashvox/store";
 import { engine, type HeldVoice } from "@/lib/mashvox/engine";
-import { LIMITS, PR_ZOOM, type MidiNote } from "@/lib/mashvox/types";
-import { detectPitch, smoothPitch } from "@/lib/mashvox/pitch";
+import {
+  CHORD_QUALITIES,
+  LIMITS,
+  NOTE_NAMES,
+  PR_ZOOM,
+  formatChord,
+  parseChord,
+  type AudioClipData,
+  type MidiClipData,
+  type MidiNote,
+  type ScaleSetting,
+} from "@/lib/mashvox/types";
+import {
+  blocksToBeats,
+  getPitchTrack,
+  segmentBlocks,
+  type BlockBeat,
+} from "@/lib/mashvox/pitch";
+import { Knob } from "./knob";
 
 const TOP_PITCH = 96; // C7 paling atas
 const BOT_PITCH = 24; // C1 paling bawah
@@ -23,46 +40,28 @@ const TOP = 32; // tinggi ruler
 const KEYS_W = 64;
 
 const pitchName = (m: number) =>
-  ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][((m % 12) + 12) % 12] +
-  (Math.floor(m / 12) - 1);
+  `${NOTE_NAMES[((Math.round(m) % 12) + 12) % 12]}${Math.floor(Math.round(m) / 12) - 1}`;
 const isBlackPc = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-type PitchBlock = { start: number; dur: number; midi: number };
-
-/* cache analisis pitch vokal per buffer (untuk clip audio) */
-const pitchCache = new Map<string, PitchBlock[]>();
-function analyzePitch(bufferId: string, bpm: number): PitchBlock[] {
-  const cached = pitchCache.get(bufferId);
-  if (cached) return cached;
-  const buf = engine.buffers.get(bufferId);
-  if (!buf) return [];
-  const raw = detectPitch(buf, 65, 700, 512, 2048);
-  const pt = smoothPitch(raw, 5);
-  const secPerFrame = pt.hop / pt.rate;
-  const spb = bpm / 60;
-  const blocks: PitchBlock[] = [];
-  let cur: PitchBlock | null = null;
-  for (let f = 0; f < pt.f0.length; f++) {
-    const hz = pt.f0[f];
-    if (hz <= 0) {
-      cur = null;
-      continue;
-    }
-    const midi = Math.round(69 + 12 * Math.log2(hz / 440));
-    if (cur && cur.midi === midi) {
-      cur.dur += secPerFrame * spb;
-    } else {
-      cur = { start: f * secPerFrame * spb, dur: secPerFrame * spb, midi: clamp(midi, BOT_PITCH, TOP_PITCH) };
-      blocks.push(cur);
+/* nada anggota scale (pitch class) — untuk highlight baris & snap target */
+function scalePcs(scale: ScaleSetting): Set<number> {
+  const steps = scale.minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+  return new Set(steps.map((s) => (((s + scale.root) % 12) + 12) % 12));
+}
+function nearestScaleMidi(midi: number, scale: ScaleSetting): number {
+  const pcs = scalePcs(scale);
+  const base = Math.round(midi);
+  for (let d = 0; d <= 7; d++) {
+    for (const m of [base - d, base + d]) {
+      if (pcs.has((((m % 12) + 12) % 12 + 12) % 12)) return m;
     }
   }
-  pitchCache.set(bufferId, blocks);
-  return blocks;
+  return base;
 }
 
 interface Gesture {
-  kind: "pan" | "draw" | "move" | "resize" | "tapdraw";
+  kind: "pan" | "draw" | "move" | "resize" | "tapdraw" | "corr";
   id: number;
   x0: number;
   y0: number;
@@ -73,6 +72,7 @@ interface Gesture {
   moved: boolean;
   noteId?: string;
   orig?: MidiNote[];
+  corrMidi?: number; // nada awal blok yang di-drag (correct pitch)
   timer?: number;
 }
 
@@ -125,6 +125,17 @@ export function PianoRoll() {
   const keyHeld = useRef(new Map<number, { pitch: number; voice: HeldVoice }>());
   const [downPitches, setDownPitches] = useState<number[]>([]);
 
+  /* ---------- Correct Pitch (clip audio) ---------- */
+  const [corrMode, setCorrMode] = useState(false); // mode koreksi pitch aktif
+  const [selBlock, setSelBlock] = useState<number | null>(null); // blok terpilih
+  const [corrPreview, setCorrPreview] = useState<{ i: number; midi: number } | null>(null);
+  const corrPreviewRef = useRef<{ i: number; midi: number } | null>(null);
+  const [busyCorr, setBusyCorr] = useState(false);
+
+  /* ---------- Editor chord (clip MIDI: menyusun chord) ---------- */
+  const [prMode, setPrMode] = useState<"notes" | "chord">("notes");
+  const [chordPick, setChordPick] = useState<{ bar: number; root: number; q: number } | null>(null);
+
   const pxb = s.prPxBeat; // px per beat
   const rowH = s.prRowH; // px per baris
 
@@ -139,14 +150,37 @@ export function PianoRoll() {
   const width = bars * 4 * pxb;
   const gridH = ROWS_N * rowH;
 
-  /* analisis pitch untuk clip audio */
-  const pitchBlocks = useMemo(() => {
+  /* ---------- analisis pitch clip audio (blok nada asli + hasil koreksi) ---------- */
+  const audioBlocks = useMemo(() => {
     if (!clip || clip.kind !== "audio") return null;
-    const c = clip as { flatten?: boolean; procBufferId?: string; bufferId?: string };
-    const bufId = (c.flatten && c.procBufferId) || c.bufferId;
-    if (!bufId) return null;
-    return analyzePitch(bufId, s.settings.bpm);
+    const c = clip as AudioClipData;
+    if (!c.bufferId) return null;
+    const rawBuf = engine.buffers.get(c.bufferId);
+    if (!rawBuf) return null;
+    const rawPt = getPitchTrack(c.bufferId, rawBuf);
+    const raw = blocksToBeats(segmentBlocks(rawPt), rawPt, s.settings.bpm);
+    const procBufId = c.flatten && c.procBufferId ? c.procBufferId : null;
+    let proc: BlockBeat[] | null = null;
+    if (procBufId) {
+      const pb = engine.buffers.get(procBufId);
+      if (pb) {
+        const ppt = getPitchTrack(procBufId, pb);
+        proc = blocksToBeats(segmentBlocks(ppt), ppt, s.settings.bpm);
+      }
+    }
+    return { raw, proc };
   }, [clip, s.settings.bpm]);
+
+  const mainBlocks = audioBlocks?.proc ?? audioBlocks?.raw ?? [];
+  const ghostBlocks = audioBlocks?.proc ? audioBlocks.raw : [];
+
+  /* pilih mode awal: clip MIDI tanpa nada = buka editor chord (menyusun chord) */
+  useEffect(() => {
+    if (!clip || clip.kind !== "midi") return;
+    const c = clip as MidiClipData;
+    setPrMode(c.notes.length === 0 ? "chord" : "notes");
+    setChordPick(null);
+  }, [clip?.id]);
 
   /* ukur scrollport */
   useEffect(() => {
@@ -351,6 +385,190 @@ export function PianoRoll() {
     }
   };
 
+  /* ---------- Correct pitch per blok (nyata, TD-PSOLA) ---------- */
+  const playSeg = (bufId: string, startSec: number, durSec: number) => {
+    const ctx = engine.ensure();
+    const buf = engine.buffers.get(bufId);
+    if (!buf) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const nodes = engine.tracks.get(clip.trackId);
+    src.connect(nodes ? nodes.input : engine.master);
+    src.start(ctx.currentTime, Math.max(0, startSec), Math.max(0.05, durSec));
+  };
+
+  const applyCorr = async (next: Record<string, number>, auto: boolean) => {
+    const c = clip as AudioClipData;
+    if (!c.bufferId) return;
+    setBusyCorr(true);
+    useMash.setState({ toast: "Memproses correct pitch…" });
+    try {
+      const { applyCorrections } = await import("@/lib/mashvox/harmonizer");
+      // koreksi kosong & non-auto = kembali ke audio asli (tanpa render sia-sia)
+      if (Object.keys(next).length === 0 && !auto) {
+        useMash.getState().updateClip(c.id, {
+          flatten: false,
+          procBufferId: undefined,
+          corrections: {},
+          corrAuto: false,
+        } as never);
+        useMash.getState().saveSnapshot();
+        useMash.setState({ toast: "Pitch dikembalikan ke asli" });
+        return;
+      }
+      const id = applyCorrections(c.bufferId, s.settings.scale, next, auto, c.corrStrength ?? 1);
+      if (!id) {
+        useMash.setState({ toast: "Pitch tidak terdeteksi — vokal perlu jelas" });
+        return;
+      }
+      useMash.getState().updateClip(c.id, {
+        flatten: true,
+        procBufferId: id,
+        corrections: next,
+        corrAuto: auto,
+      } as never);
+      useMash.getState().saveSnapshot();
+      useMash.setState({
+        toast: auto && Object.keys(next).length === 0
+          ? "Semua nada dikoreksi ke scale (Correct pitch)"
+          : `Correct pitch: ${Object.keys(next).length} blok dikoreksi`,
+      });
+    } finally {
+      setBusyCorr(false);
+    }
+  };
+
+  /* index blok buffer ASLI yang meng-cover waktu beat tertentu */
+  const rawBlockAtBeat = (beat: number): BlockBeat | null => {
+    if (!audioBlocks) return null;
+    for (const b of audioBlocks.raw) {
+      if (beat >= b.start && beat < b.start + Math.max(b.dur, 0.05)) return b;
+    }
+    return null;
+  };
+
+  const corrTargetOf = (b: BlockBeat): number => {
+    const c = clip as AudioClipData;
+    const raw = rawBlockAtBeat(b.start);
+    if (raw && c.corrections && String(raw.i) in c.corrections) return c.corrections[String(raw.i)];
+    return b.midi;
+  };
+
+  /* terapkan target baru untuk blok tampilan ke-i (mapping ke index blok asli) */
+  const setBlockTarget = (mainIdx: number, target: number, auto?: boolean) => {
+    const c = clip as AudioClipData;
+    const main = mainBlocks[mainIdx];
+    if (!main) return;
+    const raw = rawBlockAtBeat(main.start);
+    if (!raw) {
+      useMash.setState({ toast: "Blok ini tidak punya nada terdeteksi di audio asli" });
+      return;
+    }
+    const next = { ...(c.corrections ?? {}), [String(raw.i)]: clamp(target, BOT_PITCH, TOP_PITCH) };
+    void applyCorr(next, auto ?? c.corrAuto ?? false);
+  };
+
+  const nudgeBlock = (mainIdx: number, dSemi: number) => {
+    const b = mainBlocks[mainIdx];
+    if (!b) return;
+    const target = clamp(corrTargetOf(b) + dSemi, BOT_PITCH, TOP_PITCH);
+    setBlockTarget(mainIdx, target);
+  };
+
+  const playSelBlock = () => {
+    if (selBlock == null) return;
+    const c = clip as AudioClipData;
+    const b = mainBlocks[selBlock];
+    if (!b) return;
+    const bufId = (c.flatten && c.procBufferId) || c.bufferId;
+    if (bufId) {
+      playSeg(
+        bufId,
+        (b.start * 60) / s.settings.bpm,
+        Math.max(0.08, (b.dur * 60) / s.settings.bpm)
+      );
+    }
+  };
+
+  const resetBlock = (mainIdx: number) => {
+    const c = clip as AudioClipData;
+    const main = mainBlocks[mainIdx];
+    if (!main) return;
+    const raw = rawBlockAtBeat(main.start);
+    if (!raw || !c.corrections) return;
+    const next = { ...c.corrections };
+    delete next[String(raw.i)];
+    void applyCorr(next, c.corrAuto ?? false);
+    setSelBlock(null);
+  };
+
+  const blockAt = (gx: number, gy: number): BlockBeat | null => {
+    const beat = gx / pxb;
+    const row = Math.floor(gy / rowH);
+    const pitch = TOP_PITCH - row;
+    // cari blok yang mengandung titik ini (toleransi setinggi 1 baris)
+    for (const b of mainBlocks) {
+      const midi = corrPreview?.i === b.i ? corrPreview.midi : corrTargetOf(b);
+      if (beat >= b.start && beat <= b.start + Math.max(b.dur, 0.08)) {
+        if (Math.abs(pitch - midi) <= 0.6) return b;
+      }
+    }
+    return null;
+  };
+
+  /* ---------- editor chord (menyusun chord per bar) ---------- */
+  const chordsOf = (): (string | null)[] => {
+    if (!isMidi) return [];
+    const c = clip as MidiClipData;
+    const arr = c.chords ?? [];
+    return Array.from({ length: bars }, (_, i) => arr[i] ?? null);
+  };
+
+  const setChordAt = (bar: number, chord: string | null) => {
+    if (!isMidi) return;
+    const next = chordsOf();
+    next[bar] = chord;
+    useMash.getState().updateClip(clip.id, { chords: next } as never);
+    useMash.getState().saveSnapshot();
+  };
+
+  const applyChordsToNotes = () => {
+    if (!isMidi) return;
+    const chords = chordsOf();
+    const notes: MidiNote[] = [];
+    let n = 0;
+    chords.forEach((ch, b) => {
+      if (!ch) return;
+      const p = parseChord(ch);
+      if (!p) return;
+      let rootMidi = 60 + p.root; // C4..B4
+      if (rootMidi > 67) rootMidi -= 12;
+      const pitches = [rootMidi - 12, rootMidi, rootMidi + p.q.steps[1], rootMidi + p.q.steps[2]];
+      for (const pitch of pitches) {
+        notes.push({
+          id: `n${Date.now()}_${n++}`,
+          pitch,
+          start: b * 4,
+          dur: 4,
+          vel: 0.8,
+        });
+      }
+    });
+    updateNotes(notes);
+    useMash.getState().saveSnapshot();
+    setPrMode("notes");
+    const played = notes.slice(0, 3);
+    const ctx = engine.ensure();
+    played.forEach((nt, i) =>
+      engine.playSynthNote(clip.trackId, nt.pitch, ctx.currentTime + i * 0.015, 0.5, 0.8)
+    );
+    useMash.setState({
+      toast: notes.length
+        ? `Nada disusun dari ${chords.filter(Boolean).length} chord — chord blok per bar`
+        : "Belum ada chord — ketuk bar lalu pilih chord",
+    });
+  };
+
   /* ---------- Tuts kiri bisa dimainkan (bukan pajangan) ----------
      note-on: nada bersuara TERUS sambil ditahan; geser = glissando; lepas = stop. */
   const prNoteOn = (pitch: number): HeldVoice | null => {
@@ -474,6 +692,18 @@ export function PianoRoll() {
         g.kind = "pan";
       }
     }
+    if (g.kind === "corr") {
+      // Correct pitch: tarik blok vertikal = pilih nada target (snap ke scale bila snap on)
+      if (!g.moved) return;
+      const { gy: ggy } = gridPos(ev);
+      const dRow = -Math.round((ggy - g.y0) / rowH);
+      const rawTarget = clamp((g.corrMidi ?? 0) + dRow, BOT_PITCH, TOP_PITCH);
+      const target = s.snapOn ? nearestScaleMidi(rawTarget, s.settings.scale) : Math.round(rawTarget);
+      const pv = { i: Number(g.noteId), midi: target };
+      corrPreviewRef.current = pv;
+      setCorrPreview(pv);
+      return;
+    }
     if (g.kind === "pan") {
       panTo(g.sl0 - dx, g.st0 - dy);
       return;
@@ -540,6 +770,31 @@ export function PianoRoll() {
           setSelNote(null);
         }
       }
+      if (g.kind === "corr") {
+        // lepas setelah tarik = terapkan koreksi pitch (render PSOLA nyata)
+        if (g.moved && corrPreviewRef.current) {
+          setBlockTarget(corrPreviewRef.current.i, corrPreviewRef.current.midi);
+        } else if (!g.moved) {
+          const { gx, gy } = gridPos(ev);
+          const hb = blockAt(gx, gy);
+          if (hb) {
+            setSelBlock(hb.i);
+            const c = clip as AudioClipData;
+            const bufId = (c.flatten && c.procBufferId) || c.bufferId;
+            if (bufId) {
+              playSeg(
+                bufId,
+                (hb.start * 60) / s.settings.bpm,
+                Math.max(0.08, (hb.dur * 60) / s.settings.bpm)
+              );
+            }
+          } else {
+            setSelBlock(null);
+          }
+        }
+        corrPreviewRef.current = null;
+        setCorrPreview(null);
+      }
       if (g.moved && (g.kind === "draw" || g.kind === "move" || g.kind === "resize")) {
         useMash.getState().saveSnapshot();
       }
@@ -594,6 +849,35 @@ export function PianoRoll() {
       st0: scrollRef.current?.scrollTop ?? 0,
       moved: false,
     };
+
+    // mode chord (MIDI): grid hanya pan — chord disusun lewat slot chord
+    if (isMidi && prMode === "chord") {
+      gestRef.current = base;
+      setSelNote(null);
+      window.addEventListener("pointermove", onWinMove);
+      window.addEventListener("pointerup", onWinUp);
+      window.addEventListener("pointercancel", onWinUp);
+      return;
+    }
+
+    // Correct pitch (audio): klik/tarik blok pitch vokal = koreksi nada
+    if (!isMidi && corrMode) {
+      const hb = blockAt(gx, gy);
+      if (hb) {
+        setSelBlock(hb.i);
+        gestRef.current = {
+          ...base,
+          kind: "corr",
+          noteId: String(hb.i),
+          corrMidi: corrTargetOf(hb),
+        };
+        window.addEventListener("pointermove", onWinMove);
+        window.addEventListener("pointerup", onWinUp);
+        window.addEventListener("pointercancel", onWinUp);
+        return;
+      }
+      setSelBlock(null);
+    }
 
     // klik tengah mouse = pan
     if (e.pointerType === "mouse" && e.button === 1) {
@@ -706,6 +990,8 @@ export function PianoRoll() {
   };
 
   const vlineStep = pxb; // garis beat
+  const scPcs = scalePcs(s.settings.scale); // pitch class anggota scale (highlight Correct pitch)
+  const selBlockData = selBlock != null ? mainBlocks[selBlock] ?? null : null;
   const toolbarLeft = selNoteObj ? clamp(selNoteObj.start * pxb - sl + KEYS_W, KEYS_W + 4, KEYS_W + client.w - 190) : 0;
   /* paritas demo: toolbar tampil DI ATAS note (tidak menutupi note & titik resize) */
   const noteTopPx = selNoteObj ? (TOP_PITCH - selNoteObj.pitch) * rowH - st + TOP : 0;
@@ -744,8 +1030,97 @@ export function PianoRoll() {
           <i className="pr__led" /> Snap
         </button>
         <span className="pr__lbl">
-          {clip.name} — {isMidi ? "Piano roll" : "Pitch vokal"}
+          {clip.name} — {isMidi ? (prMode === "chord" ? "Chord" : "Piano roll") : "Pitch vokal"}
         </span>
+        {!isMidi && (
+          <div className="pr__grp pr__grp--corr" role="group" aria-label="Correct pitch">
+            <button
+              className="pr__snap"
+              aria-pressed={corrMode}
+              title="Correct pitch: ketuk/tarik blok nada untuk mengubah pitch"
+              onClick={() => {
+                setCorrMode(!corrMode);
+                setSelBlock(null);
+              }}
+            >
+              <i className="pr__led" /> Correct
+            </button>
+            <button
+              className="pr__btn pr__txt"
+              disabled={busyCorr}
+              title="Correct pitch otomatis: semua nada di-snap ke scale"
+              onClick={() => void applyCorr({}, true)}
+            >
+              {busyCorr ? "…" : "Auto"}
+            </button>
+            <button
+              className="pr__btn pr__txt"
+              title="Kembalikan ke audio asli"
+              onClick={() => {
+                setSelBlock(null);
+                void applyCorr({}, false);
+              }}
+            >
+              Reset
+            </button>
+            <div className="pr__knob" title="Kekuatan koreksi">
+              <Knob
+                size={22}
+                value={(clip as AudioClipData).corrStrength ?? 1}
+                onChange={(v) =>
+                  useMash
+                    .getState()
+                    .updateClip((clip as AudioClipData).id, { corrStrength: v } as never)
+                }
+                ariaText="Kekuatan koreksi"
+              />
+              <span>Daya</span>
+            </div>
+          </div>
+        )}
+        {isMidi && (
+          <div className="pr__grp pr__grp--mode" role="group" aria-label="Mode edit pattern">
+            <button
+              className="pr__snap"
+              aria-pressed={prMode === "notes"}
+              title="Edit nada di piano roll"
+              onClick={() => setPrMode("notes")}
+            >
+              <i className="pr__led" /> Nada
+            </button>
+            <button
+              className="pr__snap"
+              aria-pressed={prMode === "chord"}
+              title="Menyusun chord per bar"
+              onClick={() => setPrMode("chord")}
+            >
+              <i className="pr__led" /> Chord
+            </button>
+            {prMode === "chord" && (
+              <>
+                <button
+                  className="pr__btn pr__txt"
+                  title="Susun chord jadi nada blok per bar"
+                  onClick={applyChordsToNotes}
+                >
+                  Susun ke nada
+                </button>
+                <button
+                  className="pr__btn pr__txt"
+                  title="Hapus semua chord"
+                  onClick={() => {
+                    const next = chordsOf().map(() => null);
+                    useMash.getState().updateClip(clip.id, { chords: next } as never);
+                    useMash.getState().saveSnapshot();
+                    useMash.setState({ toast: "Semua chord dihapus" });
+                  }}
+                >
+                  Hapus chord
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div className="pr__grp pr__grp--close">
           <button
             className="pr__btn"
@@ -960,7 +1335,9 @@ export function PianoRoll() {
               {rows.map((p, ri) => (
                 <div
                   key={p}
-                  className={`pr__row${isBlackPc(p) ? " is-black" : ""}`}
+                  className={`pr__row${isBlackPc(p) ? " is-black" : ""}${
+                    !isMidi && corrMode && scPcs.has((((p % 12) + 12) % 12 + 12) % 12) ? " is-scale" : ""
+                  }`}
                   style={{ top: ri * rowH, height: rowH }}
                 />
               ))}
@@ -974,10 +1351,11 @@ export function PianoRoll() {
                 }}
               />
               {!isMidi &&
-                pitchBlocks?.map((b, i) => (
+                corrMode &&
+                ghostBlocks.map((b) => (
                   <div
-                    key={i}
-                    className="pr__pitch"
+                    key={`g${b.i}`}
+                    className="pr__pitch is-ghost"
                     style={{
                       left: b.start * pxb,
                       top: (TOP_PITCH - b.midi) * rowH + 1,
@@ -986,6 +1364,30 @@ export function PianoRoll() {
                     }}
                   />
                 ))}
+              {!isMidi &&
+                mainBlocks.map((b) => {
+                  const midi = corrPreview && corrPreview.i === b.i ? corrPreview.midi : corrTargetOf(b);
+                  const isCorr = !!audioBlocks?.proc;
+                  const wPx = Math.max(3, b.dur * pxb - 1);
+                  return (
+                    <div
+                      key={b.i}
+                      className={`pr__pitch${isCorr ? " is-corr" : ""}${
+                        corrMode && selBlock === b.i ? " is-sel" : ""
+                      }`}
+                      style={{
+                        left: b.start * pxb,
+                        top: (TOP_PITCH - midi) * rowH + 1,
+                        width: wPx,
+                        height: Math.max(3, rowH - 2),
+                      }}
+                    >
+                      {corrMode && wPx >= 34 && rowH >= 10 && (
+                        <span className="pr__pitchnote">{pitchName(midi)}</span>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
             <div
               className="pr__grid"
@@ -1037,15 +1439,113 @@ export function PianoRoll() {
                 })}
               {!isMidi && (
                 <div className="pr__audio-hint">
-                  Pitch vokal otomatis dianalisis — {pitchBlocks?.length ?? 0} blok nada. Geser = pan ·
-                  Ctrl+scroll = zoom · Alt+scroll = zoom baris · Cubit = zoom.
+                  Pitch vokal dianalisis — {mainBlocks.length} blok nada. Correct: ketuk/tarik blok
+                  untuk mengubah pitch (nyata, PSOLA). Geser = pan · Ctrl+scroll = zoom · Alt+scroll
+                  = zoom baris · Cubit = zoom.
                 </div>
               )}
             </div>
+
+            {/* editor chord: slot chord per bar (menyusun chord seperti demo asli) */}
+            {isMidi && prMode === "chord" && (
+              <div className="pr__chords" style={{ width: client.w || undefined }}>
+                <div className="pr__chords-inner" style={{ transform: `translateX(${-sl}px)`, width }}>
+                  {chordsOf().map((ch, b) => (
+                    <button
+                      key={b}
+                      className={`pr__chordslot${ch ? " is-set" : ""}`}
+                      style={{ left: b * 4 * pxb + 2, width: 4 * pxb - 4 }}
+                      aria-label={`Chord bar ${b + 1}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const p = ch ? parseChord(ch) : null;
+                        setChordPick({
+                          bar: b,
+                          root: p?.root ?? s.settings.scale.root,
+                          q: p
+                            ? Math.max(
+                                0,
+                                CHORD_QUALITIES.findIndex((x) => x.id === p.q.id)
+                              )
+                            : 0,
+                        });
+                      }}
+                    >
+                      <span className="pr__chordslot-bar">{b + 1}</span>
+                      <span className="pr__chordslot-name">{ch ?? "+ chord"}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* picker chord (root × jenis) */}
+            {isMidi && prMode === "chord" && chordPick && (() => {
+              const slotCenter = chordPick.bar * 4 * pxb + 2 * pxb - sl;
+              const pickW = 248;
+              const pickLeft = clamp(
+                slotCenter - pickW / 2,
+                6,
+                Math.max(6, (client.w || 360) - pickW - 6)
+              );
+              return (
+                <div
+                  className="pr__chordpick"
+                  style={{ left: pickLeft, top: TOP + 66 }}
+                  role="dialog"
+                  aria-label="Pilih chord"
+                >
+                  <div className="pr__chordpick__name">
+                    {formatChord(chordPick.root, CHORD_QUALITIES[chordPick.q])}
+                  </div>
+                  <div className="pr__chordpick__lbl">Nada dasar</div>
+                  <div className="pr__chordpick__grid pr__chordpick__grid--roots">
+                    {NOTE_NAMES.map((nm, pc) => (
+                      <button
+                        key={nm}
+                        className={chordPick.root === pc ? "is-active" : ""}
+                        onClick={() => setChordPick({ ...chordPick, root: pc })}
+                      >
+                        {nm}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pr__chordpick__lbl">Jenis</div>
+                  <div className="pr__chordpick__grid">
+                    {CHORD_QUALITIES.map((q, qi) => (
+                      <button
+                        key={q.id}
+                        className={chordPick.q === qi ? "is-active" : ""}
+                        onClick={() => setChordPick({ ...chordPick, q: qi })}
+                      >
+                        {q.label || "Maj"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pr__chordpick__row">
+                    <button
+                      onClick={() => {
+                        setChordAt(chordPick.bar, formatChord(chordPick.root, CHORD_QUALITIES[chordPick.q]));
+                        setChordPick(null);
+                      }}
+                    >
+                      Set
+                    </button>
+                    <button
+                      onClick={() => {
+                        setChordAt(chordPick.bar, null);
+                        setChordPick(null);
+                      }}
+                    >
+                      Hapus
+                    </button>
+                    <button onClick={() => setChordPick(null)}>Tutup</button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
-
-        {/* toolbar nada terpilih — paritas demo: Copy, Delete, Paste (disabled), Slide */}
         {selNoteObj && (
           <div className="pat-bar pr__sel" style={{ left: toolbarLeft, top: toolbarTop }} role="toolbar" aria-label="Aksi nada">
             <button className="pat-btn" title="Salin nada" onClick={copyNote}>
@@ -1067,6 +1567,38 @@ export function PianoRoll() {
             </button>
           </div>
         )}
+
+        {selBlockData && corrMode && !isMidi && (() => {
+          const b = selBlockData;
+          const midi = corrPreview && corrPreview.i === selBlock ? corrPreview.midi : corrTargetOf(b);
+          const bLeft = clamp(b.start * pxb - sl + KEYS_W, KEYS_W + 4, KEYS_W + client.w - 250);
+          const bTopPx = (TOP_PITCH - midi) * rowH - st + TOP;
+          const bTop =
+            bTopPx - 46 >= TOP + 4
+              ? clamp(bTopPx - 46, TOP + 4, TOP + client.h - 44)
+              : clamp(bTopPx + rowH + 8, TOP + 4, TOP + client.h - 44);
+          return (
+            <div
+              className="pat-bar pr__sel"
+              style={{ left: bLeft, top: bTop }}
+              role="toolbar"
+              aria-label="Aksi blok pitch"
+            >
+              <button className="pat-btn" title="Turun 1 semitone" onClick={() => nudgeBlock(selBlock!, -1)}>
+                −1
+              </button>
+              <button className="pat-btn" title="Naik 1 semitone" onClick={() => nudgeBlock(selBlock!, 1)}>
+                +1
+              </button>
+              <button className="pat-btn" title="Mainkan blok ini" onClick={playSelBlock}>
+                Mainkan
+              </button>
+              <button className="pat-btn" title="Kembalikan nada asli blok ini" onClick={() => resetBlock(selBlock!)}>
+                Reset
+              </button>
+            </div>
+          );
+        })()}
 
         <div className="pr__hud" aria-hidden="true">
           {Math.round(pxb)} px/beat · {Math.round(rowH)} px/baris

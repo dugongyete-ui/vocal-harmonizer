@@ -615,4 +615,5 @@ export const useMash = create<MashState>((set, get) => ({
 
 if (typeof window !== "undefined") {
   (window as unknown as { __mashStore?: unknown }).__mashStore = useMash;
+  (window as unknown as { __mashEngine?: unknown }).__mashEngine = engine;
 }

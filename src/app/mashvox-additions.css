@@ -1,0 +1,1402 @@
+/* root height untuk flex column body (struktur demo) */
+html,
+body {
+  height: 100%;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+/* ============================================================
+   Mashvox additions — pelengkap UI system (menu overlay, panel
+   pitch/metronome, VOXBOX, toolbar, toast, piano roll hint)
+   ============================================================ */
+
+/* ---------- Top actions (pojok kanan atas) ---------- */
+.top-actions {
+  position: fixed;
+  z-index: 460;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  right: calc(env(safe-area-inset-right, 0px) + 6px);
+  display: flex;
+  gap: 8px;
+}
+.top-actions__btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+  cursor: pointer;
+  background: linear-gradient(180deg, #363642 0%, #272731 52%, #1e1e27 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -1px 0 rgba(0, 0, 0, .3), 0 6px 14px rgba(0, 0, 0, .45);
+}
+.top-actions__btn:hover {
+  transform: translateY(-1px);
+}
+.top-actions__btn:active {
+  transform: translateY(1px) scale(.96);
+  transition-duration: .08s;
+}
+.top-actions__btn svg {
+  width: 20px;
+  height: 20px;
+}
+.tut-btn {
+  position: fixed;
+  z-index: 450;
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  right: calc(env(safe-area-inset-right, 0px) + 96px);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #000;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .45);
+}
+.tut-btn:hover {
+  transform: scale(1.06);
+}
+
+/* ---------- Menu overlay (slide dari kanan) ---------- */
+.mp {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  pointer-events: none;
+}
+.mp--open {
+  pointer-events: auto;
+}
+.mp__panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(430px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+.mp__head {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  flex: none;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  gap: 8px;
+}
+.mp__heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: .2px;
+}
+.mp__topbtns {
+  display: flex;
+  gap: 6px;
+}
+.mp__topbtns .icon-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  color: var(--muted);
+  background: transparent;
+  display: grid;
+  place-items: center;
+}
+.mp__topbtns .icon-button:hover {
+  background: rgba(255, 255, 255, .08);
+  color: var(--text);
+}
+.mp__pages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mp__page {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+.mp__page.is-in {
+  display: flex;
+  animation: mpPageIn .28s var(--ease-out);
+}
+.mp__page[data-page="home"] .mp__cat {
+  width: 100%;
+}
+.mp__cat__t {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mp__cat__t b {
+  font-size: 14px;
+  font-weight: 700;
+}
+.mp__cat__t small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.mp__cardtitle {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.mp__set {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mp__muted {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.mp__chipbtn {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--text);
+  font: 600 12px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.mp__chipbtn:hover {
+  background: var(--background-tinted-press);
+}
+.mp__saved {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.mp__saved li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mp__saved button.mp__open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.mp__saved button.mp__open:hover {
+  border-color: var(--accent);
+}
+.mp__saved strong {
+  font-size: 13px;
+}
+.mp__saved small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.mp__saved-x {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mp__saved-x:hover {
+  color: #ff5a6e;
+  background: rgba(255, 90, 110, .1);
+}
+.mp__export {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px;
+  border: 0;
+  border-radius: 14px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  background: linear-gradient(180deg, #7a4dff 0%, #5b3de8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 8px 22px -8px rgba(91, 61, 232, .8);
+}
+.mp__export:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+.mp__export:active {
+  transform: translateY(1px) scale(.98);
+}
+.mp__export:disabled {
+  opacity: .6;
+  cursor: default;
+}
+.mp__slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mp__slider-row button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel2);
+  color: var(--text);
+  cursor: pointer;
+  flex: none;
+}
+.mp__slider-row button:hover {
+  background: var(--background-tinted-press);
+}
+.mp__scale-row {
+  display: flex;
+}
+.mp__scale-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.mp__scale-notes button {
+  width: 38px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel2);
+  color: var(--muted);
+  font: 600 12.5px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.mp__scale-notes button.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ---------- Track menu posisi tambahan ---------- */
+.track-menu--add {
+  position: absolute;
+  left: 10px;
+  bottom: calc(100% + 8px);
+  min-width: 190px;
+}
+.track-menu--fxadd {
+  position: absolute;
+  top: 118px;
+  right: 16px;
+  left: auto;
+  z-index: 60;
+  min-width: 180px;
+}
+.track-menu--fxadd .fx__limit {
+  margin: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.track-menu--mashup,
+.track-menu--patmore {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 4px;
+  z-index: 60;
+}
+.fx__empty {
+  margin: 6px 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---------- Panel pitch / metronome ---------- */
+.tp-panel {
+  position: fixed;
+  z-index: 300;
+  left: 12px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  width: 230px;
+  padding: 16px 14px 14px;
+  border-radius: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 22px 44px rgba(0, 0, 0, .55);
+  animation: pitchIn .4s var(--ease-spring);
+}
+.tp-panel--metro {
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.tp-panel__title {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .18em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.pitch-dial {
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tp-panel__big {
+  text-align: center;
+  margin: 6px 0 12px;
+}
+.tp-panel__big strong {
+  display: block;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+}
+.tp-panel__big span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .22em;
+  color: var(--muted);
+}
+.tp-panel__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tp-panel__row button {
+  min-width: 40px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--text);
+  font: 600 14px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tp-panel__row button:hover {
+  background: var(--background-tinted-press);
+}
+.tp-panel__row button.tp-panel__reset {
+  min-width: 64px;
+}
+.tp-panel__note {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: center;
+}
+.metro-dial {
+  position: relative;
+  width: 180px;
+  height: 180px;
+}
+.metro-dial svg {
+  position: absolute;
+  inset: 0;
+}
+.metro-dial__val {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.metro-dial__val strong {
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1;
+}
+.metro-dial__val span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .3em;
+  color: var(--muted);
+}
+.tp-panel__row--metro {
+  margin-top: 2px;
+}
+.tp-panel__metro-toggle.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.tp-panel__chip {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--text);
+  font: 600 13px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tp-panel__chip.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.tp-panel__chip.is-tap {
+  transform: scale(.94);
+}
+
+/* ---------- Track power switch ---------- */
+.trackheader__pwr {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .1);
+  cursor: pointer;
+}
+.trackheader__pwr::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: #55555f;
+  transition: background .2s ease, box-shadow .2s ease;
+}
+.trackheader__pwr.is-on::after {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-soft), 0 0 4px rgba(166, 108, 255, .6);
+}
+.trackheader__rec-mode-button.is-on {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ---------- Pattern extras ---------- */
+.pattern__badge {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .25);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: #fff;
+}
+.pattern-clip .pattern {
+  cursor: grab;
+}
+.lane-add {
+  position: absolute;
+  z-index: 6;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f3f3f6;
+  color: #16161d;
+  font: 600 12px/1 inherit;
+  font-family: inherit;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
+  cursor: pointer;
+  animation: popIn .4s var(--ease-spring);
+}
+.lane-add:hover {
+  transform: scale(1.08);
+}
+.lane-add:active {
+  transform: scale(.92);
+}
+.pat-bar {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+.pat-toolbar {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+  flex-wrap: wrap;
+}
+
+/* ---------- VOXBOX (mewarisi faceplate deriz) ---------- */
+.fxc--voxbox {
+  padding: 14px 20px 14px 24px;
+  background-color: #17171e;
+  background-image: radial-gradient(140% 120% at 18% 0%, rgba(255, 255, 255, .09), transparent 52%),
+    linear-gradient(180deg, #1b1b23, #131319);
+  border-radius: 16px;
+}
+.fxc--voxbox .fxc__name {
+  font-family: 'Syncopate', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .34em;
+}
+.voxbox__stage {
+  position: relative;
+  height: 96px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: radial-gradient(120% 100% at 50% 50%, #1e1c2e 0%, #0b0b12 100%);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, .85), inset 0 0 0 1px rgba(255, 255, 255, .07), 0 1px 0 rgba(255, 255, 255, .08);
+}
+.voxbox__stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(158deg, rgba(255, 255, 255, .11) 0, rgba(255, 255, 255, .025) 36%, transparent 37%);
+}
+.voxbox__upload {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #3d3d4c, #242430);
+  color: #ececf4;
+  font: 600 13px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 3px 8px rgba(0, 0, 0, .5);
+}
+.voxbox__upload:hover {
+  background: linear-gradient(180deg, #4a4a5c, #2b2b38);
+}
+.voxbox__info {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 14px;
+  text-align: center;
+}
+.voxbox__info strong {
+  font-size: 12.5px;
+  color: #e6e2ff;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voxbox__info span {
+  font-size: 10.5px;
+  color: #8a8aa0;
+}
+.voxbox__busy {
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  z-index: 5;
+  font-size: 10px;
+  color: var(--accent);
+}
+.voxbox__knobs {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  margin-top: 10px;
+}
+.voxbox__knobs .fxk {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .12);
+  position: relative;
+}
+.voxbox__keys {
+  position: relative;
+  height: 56px;
+  margin-top: 12px;
+  border-radius: 0 0 7px 7px;
+  overflow: hidden;
+  background: #101016;
+}
+.voxbox__wk {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 5px 5px;
+  background: linear-gradient(180deg, #fbfbfd, #e4e4ec);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .12);
+  cursor: pointer;
+}
+.voxbox__wk:active {
+  background: var(--kc, #5b3de8);
+}
+.voxbox__wk span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 3px;
+  font-size: 8px;
+  color: #8a8a9a;
+}
+.voxbox__bk {
+  position: absolute;
+  top: 0;
+  height: 60%;
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(180deg, #2c2c38, #0e0e13);
+  box-shadow: inset 0 -4px 0 rgba(255, 255, 255, .07), 0 3px 6px rgba(0, 0, 0, .5);
+  z-index: 2;
+  cursor: pointer;
+}
+.voxbox__bk:active {
+  background: var(--kc, #5b3de8);
+}
+.fxc--voxbox.is-off .voxbox__stage,
+.fxc--voxbox.is-off .voxbox__keys {
+  opacity: .45;
+}
+
+/* ---------- fxk (knob + label) ---------- */
+.fxk {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.fxk .fxk__label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  color: #8a8aa0;
+  text-transform: uppercase;
+}
+.fxk .fxk__val {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fxk__toggle {
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 999px;
+  background: transparent;
+  color: #cfcfe0;
+  font: 700 9.5px/1 inherit;
+  font-family: inherit;
+  letter-spacing: .12em;
+  cursor: pointer;
+}
+.fxk__toggle:hover {
+  background: rgba(255, 255, 255, .08);
+}
+.fxk-row {
+  display: flex;
+  justify-content: space-around;
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+.fxk-row--rv {
+  background: linear-gradient(180deg, #f4f6f9, #e2e7ee);
+  border-radius: 12px;
+  padding: 14px 8px 10px;
+}
+.fxk-row--rv .fxk .knob-inner {
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 28%, #fff 0%, #eef2f7 60%, #d8e0ea 100%);
+  box-shadow: 0 6px 14px rgba(40, 60, 90, .3), inset 0 -2px 3px rgba(40, 60, 90, .15);
+}
+.fxk-row--rv .fxk .knob-pos {
+  stroke: #1a1d24;
+  stroke-width: 2.4;
+}
+.fxk-row--rv .fxk__label {
+  color: #5a6478;
+  font-size: 8.5px;
+}
+.fxk-row--rv .fxk__val {
+  color: #45506a;
+}
+.fxk-row--ds {
+  padding: 10px 4px 4px;
+}
+.fxk-row--ds .fxk .knob-input {
+  position: relative;
+}
+.fxk-row--ds .fxk .knob-inner {
+  position: relative;
+  border-radius: 50%;
+}
+.fxk-row--ds .fxk .knob-inner::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  background: conic-gradient(from 225deg, var(--accent) 0deg, var(--accent) calc(var(--arc, 180deg)), rgba(255, 255, 255, .1) calc(var(--arc, 180deg)) 270deg, transparent 270deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 55%, #000 56% 100%);
+  mask: radial-gradient(circle, transparent 0 55%, #000 56% 100%);
+}
+.fxk-row--eq,
+.fxk-row--flt,
+.fxk-row--delay {
+  padding: 8px 4px 2px;
+}
+
+/* ---------- Toast ---------- */
+.mash-toast {
+  position: fixed;
+  z-index: 800;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  transform: translateX(-50%);
+  max-width: min(86vw, 420px);
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: #26262f;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .08);
+  animation: tipIn .3s var(--ease-spring);
+}
+
+
+/* ---------- Menu additions ---------- */
+.mp__name-input {
+  margin-top: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel2);
+  color: var(--text);
+  font: 500 13px/1 inherit;
+  font-family: inherit;
+  outline: none;
+}
+.mp__name-input:focus {
+  border-color: var(--accent);
+}
+.mp__save {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.mp__savebtn {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--text);
+  background: linear-gradient(180deg, #363642 0%, #272731 52%, #1e1e27 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), inset 0 -2px 0 rgba(0, 0, 0, .35), 0 10px 22px rgba(0, 0, 0, .5);
+}
+.mp__savebtn span {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+.mp__savebtn:hover {
+  transform: translateY(-1px);
+}
+.mp__savebtn:active {
+  transform: translateY(1px) scale(.96);
+}
+
+/* ---------- Piano roll kecil (DOM grid) ---------- */
+.pr__title {
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pr__row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.pr__row.is-black {
+  background: rgba(255, 255, 255, .028);
+}
+.pr__note {
+  position: absolute;
+  border-radius: 4px;
+  background: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
+  cursor: pointer;
+  z-index: 2;
+}
+.pr__note:hover {
+  filter: brightness(1.15);
+}
+.pr__audio-hint {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 44%;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--bevel);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.pr__key.is-black {
+  background: #17171e;
+}
+.pr__key span {
+  position: absolute;
+  right: 4px;
+  bottom: 1px;
+  font-size: 8.5px;
+  color: var(--muted);
+}
+
+/* ---------- Rec focus mode ---------- */
+.stage.is-rec-dim .tracklist:not(:has(.trackheader--selected)) {
+  opacity: .4;
+  filter: blur(1px);
+}
+
+/* ---------- Track menu inline (opsi track) ---------- */
+.track-menu--inline {
+  position: absolute;
+  top: calc(100% - 6px);
+  left: 8px;
+  z-index: 70;
+}
+.track-menu__swatches.is-on .track-menu__swatch {
+  border-color: var(--accent);
+}
+
+/* icon-button umum */
+.icon-button {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.icon-button:hover {
+  color: var(--text);
+}
+
+/* keyboard controller: margin auto membuat width 0 di flex column (React port) */
+.keyboardkeyboardcontroller {
+  width: 100%;
+}
+
+/* ruler lebih kontras seperti demo */
+.beatruler-container svg text {
+  font-weight: 700;
+}
+
+/* piano roll keys seperti piano sungguhan */
+.pr__keys {
+  position: relative;
+  background: #101016;
+  overflow: hidden;
+}
+.pr__key {
+  position: relative;
+  background: linear-gradient(180deg, #fbfbfd, #e4e4ec);
+  border-bottom: 1px solid rgba(0, 0, 0, .25);
+}
+.pr__key.is-black {
+  background: linear-gradient(180deg, #23232c, #101016);
+  border-bottom: 1px solid rgba(0, 0, 0, .5);
+}
+.pr__key span {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 8.5px;
+  color: #55555f;
+}
+.pr__corner {
+  background: #101016;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+.pr__ruler {
+  background: #101016;
+  border-bottom: 1px solid var(--line);
+}
+.pr__row {
+  pointer-events: none;
+}
+
+/* wrapper tombol samping VOXBOX (menggantikan grid placement per tombol) */
+.deriz__swapwrap {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: center;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 140px;
+}
+.deriz__swapwrap .deriz__swap {
+  grid-column: auto;
+  grid-row: auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* penyesuaian VOXBOX mobile: knob row & stage pas di kolom */
+.deriz__knobs {
+  gap: 18px !important;
+  overflow: visible;
+}
+.deriz__row {
+  column-gap: 10px;
+}
+.deriz__up {
+  max-width: calc(100% - 12px);
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+/* reverb panel: pas 5 knob di lebar panel */
+.fxk-row--rv {
+  gap: 4px !important;
+  padding: 12px 6px 8px !important;
+  overflow-x: auto;
+}
+.fxk-row--rv .fxk__val {
+  font-size: 9px;
+}
+.fxk-row--rv .fxc__label {
+  font-size: 8px !important;
+}
+
+/* trackheader-container jadi anchor menu opsi track */
+.trackheader-container {
+  position: relative;
+}
+.track-menu--inline {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 6px;
+  z-index: 80;
+}
+.track-menu__ico {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.track-menu__ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* menu opsi track harus di atas tombol tambahkan track */
+.trackheader-container:has(.track-menu--inline) {
+  z-index: 90;
+}
+.headers {
+  position: relative;
+}
+.addtrack-wrap {
+  position: relative;
+  z-index: 1;
+}
+
+/* ============================================================
+   Interaksi nyata (paritas demo asli): zoom/pan piano roll,
+   layer sync ruler/keys, blok pitch vokal, keyboard DERIZ
+   ============================================================ */
+
+/* piano roll: lapisan ruler & keys ikut scroll via transform */
+.pr__ruler {
+  position: relative;
+  overflow: hidden;
+}
+.pr__ruler-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.pr__keys {
+  position: relative;
+  overflow: hidden;
+}
+.pr__keys-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  will-change: transform;
+}
+.pr__scroll {
+  touch-action: pan-x pan-y;
+}
+.pr__clip {
+  pointer-events: auto;
+}
+.pr__grid {
+  touch-action: none;
+}
+.pr__pitch {
+  position: absolute;
+  border-radius: 3px;
+  background: rgba(63, 191, 95, .48);
+  box-shadow: inset 0 0 0 1px rgba(63, 191, 95, .8);
+  pointer-events: none;
+  z-index: 1;
+}
+.pr__note.is-selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 10px rgba(255, 255, 255, .3);
+  z-index: 3;
+}
+
+/* keyboard DERIZ (di dalam plugin overlay) */
+.deriz__oct {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.deriz__octlabel {
+  font: 700 11px/1 system-ui, sans-serif;
+  color: var(--muted);
+}
+.deriz__octhint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  opacity: .8;
+  text-align: right;
+}
+.derizov .deriz__keys .keys {
+  width: 100%;
+}
+.derizov .deriz__keys .blackkey {
+  width: 4.4%;
+}
+.derizov .deriz__keys .whitekey {
+  width: 7.1428%;
+}
+
+/* DERIZ: layar sample & tombol ganti tetap rapi di panel overlay */
+.derizov .deriz__stage .deriz__up {
+  z-index: 6;
+}
+.derizov .deriz__nav {
+  touch-action: none;
+}
+
+/* beri jarak tombol ganti sample dari label knob di atasnya */
+.derizov .deriz__row {
+  row-gap: 7px;
+}
+.derizov .fxc--deriz .deriz__swap:not([hidden]) {
+  margin-top: 4px;
+}
+.derizov .deriz__vol .fxc__label {
+  margin-bottom: 6px;
+}
+
+/* nada piano roll memakai warna hijau khas demo (--pr-color) */
+.pr__note {
+  background: var(--pr-color, #3fbf5f);
+}
+
+/* ============================================================
+   Paritas gesture demo asli: handle resize, dock drag, menu pr
+   ============================================================ */
+
+/* --- drag dock keyboard (transport bar) --- */
+.kbd.is-dragging {
+  transition: none;
+}
+html.is-dock-dragging,
+html.is-dock-dragging * {
+  user-select: none !important;
+  cursor: ns-resize !important;
+}
+html.dock-collapsed .kbd.is-open {
+  height: 0;
+  border-top-width: 0;
+}
+
+/* --- handle titik putih di tepi kanan clip timeline --- */
+.pattern__handle {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 42px;
+  height: 60px;
+  margin-top: -30px;
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility linear 0.25s;
+}
+.pattern.is-selected .pattern__handle {
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.pattern__handle::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: rgba(0, 0, 0, 0.55) 0 2px 8px, rgba(255, 255, 255, 0.28) 0 0 0 1px;
+  transition: transform 0.18s ease, box-shadow 0.25s ease;
+}
+.pattern.is-selected .pattern__handle:hover::before {
+  transform: scale(1.15);
+}
+.pattern.is-resizing .pattern__handle::before,
+.pattern.is-selected .pattern__handle:active::before {
+  transform: scale(1.25);
+  box-shadow: rgba(0, 0, 0, 0.55) 0 2px 8px, rgba(255, 255, 255, 0.25) 0 0 0 7px;
+}
+.pattern.handle-inside .pattern__handle {
+  left: auto;
+  right: 0;
+}
+.pattern.handle-inside .pattern__handle::before {
+  left: auto;
+  right: 10px;
+}
+
+/* --- handle titik putih di tepi kanan note piano roll --- */
+.pr__handle {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 22px;
+  height: 30px;
+  margin-top: -15px;
+  margin-left: 3px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 4;
+}
+.pr__handle::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: rgba(0, 0, 0, 0.5) 0 1px 5px, rgba(255, 255, 255, 0.35) 0 0 0 1px;
+  transition: transform 0.18s ease, box-shadow 0.2s ease;
+}
+.pr__handle:hover::before {
+  transform: scale(1.18);
+}
+.pr__handle.is-resizing::before {
+  transform: scale(1.32);
+  box-shadow: rgba(0, 0, 0, 0.5) 0 1px 5px, rgba(255, 255, 255, 0.3) 0 0 0 6px;
+}
+
+/* label nama nada di dalam note (Note Key) */
+.pr__notekey {
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  color: rgba(8, 20, 10, 0.85);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* note gaya kotak (menu Style) */
+.pr__note.is-flat {
+  border-radius: 0;
+}
+
+/* --- toolbar nada: Paste disabled + Slide aktif --- */
+.pat-btn:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+  box-shadow: none;
+}
+.pat-btn--slide.is-active {
+  background: #3fbf5f;
+  color: #0d2413;
+}
+
+/* LED kecil di tombol Snap toolbar clip */
+.pat-btn .pat-led {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b9b9c6;
+  margin-right: 6px;
+  vertical-align: middle;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.pat-btn[aria-pressed="true"] .pat-led {
+  background: #3fbf5f;
+  box-shadow: 0 0 6px rgba(63, 191, 95, 0.8);
+}
+
+/* --- menu "..." piano roll --- */
+.pr-menu {
+  position: absolute;
+  top: 44px;
+  left: 8px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+}
+.pr-menu .track-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+}
+.pr-menu .track-menu__chev {
+  margin-left: auto;
+  color: var(--muted);
+}
+.pr-menu--sub {
+  position: static;
+  margin: 2px 0 2px 14px;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.pr__swatch {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.pr__swatch--style {
+  background: #3fbf5f;
+}
+.pr__swatch--style.is-round {
+  border-radius: 50%;
+}
+.pr__swatch--style.is-flat {
+  border-radius: 2px;
+}
+.pr__mtoggle {
+  justify-content: flex-start;
+}
+.pr__switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: #3a3a48;
+  transition: background 0.2s ease;
+}
+.pr__switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.22s var(--ease-spring, ease);
+}
+.pr__switch.is-on {
+  background: #3fbf5f;
+}
+.pr__switch.is-on i {
+  transform: translateX(13px);
+}

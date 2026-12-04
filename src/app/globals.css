@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./melvox.css";
+@import "./mashvox-additions.css";
+
+/* Mashvox-specific additions on top of the Melvox design system */
+
+/* Recording overlay (S button on Audio clip track) */
+.rec-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 10, 14, 0.72);
+  backdrop-filter: blur(6px);
+}
+.rec-card {
+  width: min(92vw, 380px);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  animation: mgc-in 0.35s var(--ease-spring) both;
+}
+.rec-card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.rec-card .rec-sub {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.rec-level {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--panel2);
+  overflow: hidden;
+  margin: 12px 0 16px;
+}
+.rec-level > i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #4fd1a5, #ff5a6e);
+  transition: width 0.08s linear;
+}
+.rec-time {
+  font: 700 30px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  text-align: center;
+  letter-spacing: 1px;
+}
+.rec-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.rec-actions button {
+  flex: 1;
+  height: 46px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+.rec-actions button.primary {
+  background: #ff4d5e;
+  border-color: transparent;
+  color: #fff;
+}
+.rec-actions button.primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rec-actions button:hover {
+  filter: brightness(1.15);
+}
+
+/* Flatten / Mashup quick-action buttons shown in pattern toolbar for audio clips */
+.pat-btn.pat-btn--fx {
+  color: #16161c;
+  font-weight: 700;
+}
+
+/* Harmony chips inside mashup menu */
+.harmony-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+.harmony-list .track-menu__item {
+  width: 100%;
+}
+
+/* Spectrum mini-meter on vocal track headers while playing (reuse trackmeter bars) */
+
+/* Mashup badge on clips that have harmony layers */
+.pattern--mashed::after {
+  content: "M";
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  opacity: 0.85;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* Small scrollbar styling to match dark theme */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #33333f;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

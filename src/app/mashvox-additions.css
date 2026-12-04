@@ -968,6 +968,29 @@ body {
   background: #101016;
   overflow: hidden;
 }
+/* tuts kiri piano roll: BISA dimainkan — tekan & geser bunyi, bukan pajangan */
+.pr__keys {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.pr__key {
+  transition: background .1s ease;
+}
+.pr__key.is-down {
+  background: var(--kc, #5b3de8);
+}
+.pr__key.is-black.is-down {
+  background: var(--kc, #5b3de8);
+}
+.pr__key.is-down span {
+  color: #fff;
+}
+/* paritas demo asli: transport bar + keyboard tetap terlihat di bawah piano roll */
+#pianoRoll {
+  bottom: var(--pr-bottom, 0px);
+}
 .pr__key {
   position: relative;
   background: linear-gradient(180deg, #fbfbfd, #e4e4ec);

@@ -8,10 +8,11 @@
    - mouse: klik kosong = buat nada, drag nada = pindah, tepi kanan = panjang,
      dobel-klik nada = hapus, klik tengah = pan
    - long-press (sentuh) = pilih nada
+   - tuts kiri: klik/geser = bersuara (sustain sambil ditahan, glissando)
    - Esc / tombol X   = tutup */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMash } from "@/lib/mashvox/store";
-import { engine } from "@/lib/mashvox/engine";
+import { engine, type HeldVoice } from "@/lib/mashvox/engine";
 import { LIMITS, PR_ZOOM, type MidiNote } from "@/lib/mashvox/types";
 import { detectPitch, smoothPitch } from "@/lib/mashvox/pitch";
 
@@ -119,6 +120,10 @@ export function PianoRoll() {
   const pinchRef = useRef<PinchState | null>(null);
   const ptrsRef = useRef(new Map<number, { x: number; y: number }>());
   const rafRef = useRef(0);
+  /* tuts kiri yang bisa dimainkan: nada ditahan per pointer (sustain + glissando) */
+  const keysRef = useRef<HTMLDivElement>(null);
+  const keyHeld = useRef(new Map<number, { pitch: number; voice: HeldVoice }>());
+  const [downPitches, setDownPitches] = useState<number[]>([]);
 
   const pxb = s.prPxBeat; // px per beat
   const rowH = s.prRowH; // px per baris
@@ -247,6 +252,46 @@ export function PianoRoll() {
     return () => window.removeEventListener("keydown", onKey);
   }, [s.prOpen]);
 
+  /* Paritas demo asli: transport bar + keyboard bawah tetap terlihat di bawah piano roll.
+     Keyboard dipaksa terbuka, dan tinggi dock diukur -> CSS var --pr-bottom. */
+  useEffect(() => {
+    if (!s.prOpen) return;
+    const st = useMash.getState();
+    if (!st.kbdOpen) useMash.setState({ kbdOpen: true });
+    const root = document.documentElement;
+    const update = () => {
+      const tb = document.querySelector(".transportbar") as HTMLElement | null;
+      const kb = document.getElementById("kbd") as HTMLElement | null;
+      const h = (tb?.offsetHeight ?? 0) + (kb?.offsetHeight ?? 0);
+      root.style.setProperty("--pr-bottom", `${h}px`);
+    };
+    update();
+    const t1 = window.setTimeout(update, 80);
+    const t2 = window.setTimeout(update, 300);
+    const t3 = window.setTimeout(update, 520); // setelah transisi height kbd (.38s)
+    window.addEventListener("resize", update);
+    const ro = new ResizeObserver(update);
+    const tb = document.querySelector(".transportbar");
+    const kb = document.getElementById("kbd");
+    if (tb) ro.observe(tb);
+    if (kb) ro.observe(kb);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.removeEventListener("resize", update);
+      ro.disconnect();
+    };
+  }, [s.prOpen, s.kbdOpen, s.dockOpen]);
+
+  /* lepas semua nada tuts kiri saat roll ditutup / clip berganti / unmount */
+  useEffect(() => {
+    return () => {
+      for (const h of keyHeld.current.values()) h.voice.release();
+      keyHeld.current.clear();
+    };
+  }, [clip?.id]);
+
   if (!s.prOpen || !clip) return null;
 
   const snap = (beat: number) => (s.snapOn ? Math.max(0, Math.round(beat)) : Math.max(0, beat));
@@ -304,6 +349,62 @@ export function PianoRoll() {
     } else {
       engine.playSynthNote(clip.trackId, pitch, ctx.currentTime, 0.3, vel);
     }
+  };
+
+  /* ---------- Tuts kiri bisa dimainkan (bukan pajangan) ----------
+     note-on: nada bersuara TERUS sambil ditahan; geser = glissando; lepas = stop. */
+  const prNoteOn = (pitch: number): HeldVoice | null => {
+    const track = s.tracks.find((t) => t.id === clip.trackId);
+    if (!track) return null;
+    if (track.kind === "deriz") return engine.playSampleNoteHold(clip.trackId, pitch, 0.9);
+    if (clip.kind === "audio") {
+      // clip vokal: mainkan buffer (hasil datarin bila ada) pada pitch yang ditekan
+      const c = clip as { flatten?: boolean; procBufferId?: string; bufferId?: string };
+      const bufId = (c.flatten && c.procBufferId) || c.bufferId;
+      if (bufId) return engine.playBufferNoteHold(clip.trackId, bufId, pitch - 60, 1, 0.5);
+    }
+    return engine.playSynthNoteHold(clip.trackId, pitch, 0.85);
+  };
+
+  const pressKey = (pointerId: number, pitch: number) => {
+    const cur = keyHeld.current.get(pointerId);
+    if (cur && cur.pitch === pitch) return; // tuts sama: biarkan sustain
+    if (cur) {
+      cur.voice.release();
+      keyHeld.current.delete(pointerId);
+      setDownPitches((p) => {
+        const still = [...keyHeld.current.values()].some((h) => h.pitch === cur.pitch);
+        return still ? p : p.filter((x) => x !== cur.pitch);
+      });
+    }
+    const voice = prNoteOn(pitch);
+    if (voice) {
+      keyHeld.current.set(pointerId, { pitch, voice });
+      setDownPitches((p) => (p.includes(pitch) ? p : [...p, pitch]));
+    }
+  };
+
+  const releaseKey = (pointerId: number) => {
+    const cur = keyHeld.current.get(pointerId);
+    if (!cur) return;
+    keyHeld.current.delete(pointerId);
+    cur.voice.release();
+    setDownPitches((p) => {
+      const still = [...keyHeld.current.values()].some((h) => h.pitch === cur.pitch);
+      return still ? p : p.filter((x) => x !== cur.pitch);
+    });
+  };
+
+  const pitchFromY = (clientX: number, clientY: number): number | null => {
+    const el = keysRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    // keluar kolom tuts (geser ke grid / ke luar) = tidak ada tuts di bawah pointer
+    if (clientX < r.left - 4 || clientX > r.right + 4) return null;
+    const contentY = clientY - r.top + (scrollRef.current?.scrollTop ?? st);
+    const row = Math.floor(contentY / rowH);
+    if (row < 0 || row >= ROWS_N) return null;
+    return TOP_PITCH - row;
   };
 
   /* ---------- pointer gestures di grid ---------- */
@@ -801,12 +902,38 @@ export function PianoRoll() {
             </svg>
           </div>
         </div>
-        <div className="pr__keys" aria-hidden="true" style={{ width: KEYS_W, height: client.h }}>
+        {/* Tuts kiri BISA dimainkan: tekan = bunyi sustain, geser atas-bawah = glissando */}
+        <div
+          className="pr__keys"
+          ref={keysRef}
+          role="group"
+          aria-label="Keyboard piano — tekan atau geser untuk membunyikan nada"
+          style={{ width: KEYS_W, height: client.h }}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            try {
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            } catch {
+              /* pointer sintetis */
+            }
+            const pitch = pitchFromY(e.clientX, e.clientY);
+            if (pitch != null) pressKey(e.pointerId, pitch);
+          }}
+          onPointerMove={(e) => {
+            if (!keyHeld.current.has(e.pointerId)) return;
+            const pitch = pitchFromY(e.clientX, e.clientY);
+            if (pitch != null) pressKey(e.pointerId, pitch); // glissando vertikal
+            else releaseKey(e.pointerId); // keluar kolom tuts = nada berhenti
+          }}
+          onPointerUp={(e) => releaseKey(e.pointerId)}
+          onPointerCancel={(e) => releaseKey(e.pointerId)}
+        >
           <div className="pr__keys-inner" style={{ transform: `translateY(${-st}px)`, height: gridH }}>
             {rows.map((p) => (
               <div
                 key={p}
-                className={`pr__key${isBlackPc(p) ? " is-black" : ""}`}
+                data-pitch={p}
+                className={`pr__key${isBlackPc(p) ? " is-black" : ""}${downPitches.includes(p) ? " is-down" : ""}`}
                 style={{ height: rowH }}
               >
                 {p % 12 === 0 && <span>{pitchName(p)}</span>}

@@ -1,9 +1,14 @@
 "use client";
 
-/* Keyboard virtual bawah: mainkan sample VOXBOX / synth Supersaw */
-import { useCallback, useEffect, useMemo, useState } from "react";
+/* Keyboard virtual bawah: mainkan sample VOXBOX / synth Supersaw.
+   Interaksi seperti piano asli (paritas demo):
+   - tekan & tahan        = nada terus bersuara sampai dilepas (note-on/note-off)
+   - geser kiri <-> kanan = glissando, tiap tuts yang dilewati ikut bersuara
+   - banyak jari          = akor (multi-touch)
+   - keyboard komputer    = tahan huruf = sustain, lepas = berhenti */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMash } from "@/lib/mashvox/store";
-import { engine } from "@/lib/mashvox/engine";
+import { engine, type HeldVoice } from "@/lib/mashvox/engine";
 
 const BLACK_POS: Record<number, number> = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
 const WHITE_ORDER = [0, 2, 4, 5, 7, 9, 11];
@@ -28,10 +33,18 @@ const KEY_ROWS = [
   { code: "KeyP", off: 27 },
 ];
 
+interface HeldNote {
+  midi: number;
+  voice: HeldVoice;
+}
+
 export function KbdPanel() {
   const s = useMash();
   const [octave, setOctave] = useState(3); // C3
   const [pressed, setPressed] = useState<number[]>([]);
+  const ptrHeld = useRef(new Map<number, HeldNote>()); // pointerId -> nada (sentuh/mouse)
+  const keyHeld = useRef(new Map<number, HeldNote>()); // midi -> nada (keyboard komputer)
+  const keysBoxRef = useRef<HTMLDivElement>(null);
 
   const activeVox = useMemo(() => {
     const track = s.tracks.find((t) => t.id === s.selectedTrackId);
@@ -45,53 +58,126 @@ export function KbdPanel() {
     [s.fx, s.selectedTrackId]
   );
 
-  const trigger = useCallback(
-    (midi: number) => {
+  /* note-on: mulai nada ditahan sesuai instrumen track terpilih (real, bukan simulasi) */
+  const noteOn = useCallback(
+    (midi: number): HeldVoice | null => {
       const track = s.tracks.find((t) => t.id === s.selectedTrackId);
-      if (!track) return;
+      if (!track) return null;
       if (activeVox && activeVbFx) {
         const semis = activeVbFx.params.pitch + (midi - activeVox.basePitch);
-        engine.playNoteAt(
+        return engine.playBufferNoteHold(
           track.id,
           activeVox.id,
-          engine.ensure().currentTime,
           semis,
           activeVbFx.params.volume,
           0.5
         );
-      } else if (track.kind === "supersaw") {
-        engine.playSynthNote(track.id, midi, engine.ensure().currentTime, 0.35, 0.85);
-      } else if (track.kind === "deriz") {
-        engine.playSampleNote(track.id, midi, engine.ensure().currentTime, 0.45, 0.9);
-      } else if (track.kind === "audio") {
+      }
+      if (track.kind === "supersaw") {
+        return engine.playSynthNoteHold(track.id, midi, 0.85);
+      }
+      if (track.kind === "deriz") {
+        return engine.playSampleNoteHold(track.id, midi, 0.9);
+      }
+      if (track.kind === "audio") {
         // audio clip track tanpa VOXBOX: mainkan clip pertama di pitch dasar
         const clip = s.clips.find((c) => c.trackId === track.id && c.kind === "audio");
-        const bufId = clip && clip.kind === "audio" ? (clip.flatten && clip.procBufferId) || clip.bufferId : null;
+        const bufId =
+          clip && clip.kind === "audio"
+            ? (clip.flatten && clip.procBufferId) || clip.bufferId
+            : null;
         if (bufId) {
-          engine.playNoteAt(track.id, bufId, engine.ensure().currentTime, midi - 60, 1, 0.5);
-        } else {
-          useMash.setState({ toast: "Rekam dulu audio di track ini, atau tambahkan plugin VOXBOX." });
+          return engine.playBufferNoteHold(track.id, bufId, midi - 60, 1, 0.5);
         }
+        useMash.setState({
+          toast: "Rekam dulu audio di track ini, atau tambahkan plugin VOXBOX.",
+        });
       }
+      return null;
     },
     [s.tracks, s.selectedTrackId, s.clips, activeVox, activeVbFx]
   );
 
-  // keyboard komputer
+  const isVisualHeld = useCallback((midi: number) => {
+    for (const h of ptrHeld.current.values()) if (h.midi === midi) return true;
+    return keyHeld.current.has(midi);
+  }, []);
+
+  const addVisual = useCallback((midi: number) => {
+    setPressed((p) => (p.includes(midi) ? p : [...p, midi]));
+  }, []);
+
+  const removeVisual = useCallback(
+    (midi: number) => {
+      if (isVisualHeld(midi)) return; // masih ditahan jari/pointer lain
+      setPressed((p) => p.filter((x) => x !== midi));
+    },
+    [isVisualHeld]
+  );
+
+  /* tekan tuts lewat pointer (sentuh/mouse): note-on + tahan */
+  const pressAt = useCallback(
+    (pointerId: number, midi: number) => {
+      const cur = ptrHeld.current.get(pointerId);
+      if (cur && cur.midi === midi) return; // tuts yang sama, biarkan sustain
+      if (cur) {
+        cur.voice.release();
+        ptrHeld.current.delete(pointerId);
+        removeVisual(cur.midi);
+      }
+      const voice = noteOn(midi);
+      if (voice) {
+        ptrHeld.current.set(pointerId, { midi, voice });
+        addVisual(midi);
+      }
+    },
+    [noteOn, addVisual, removeVisual]
+  );
+
+  const releasePointer = useCallback(
+    (pointerId: number) => {
+      const cur = ptrHeld.current.get(pointerId);
+      if (!cur) return;
+      ptrHeld.current.delete(pointerId);
+      cur.voice.release();
+      removeVisual(cur.midi);
+    },
+    [removeVisual]
+  );
+
+  /* cari tuts di bawah koordinat layar (untuk glissando saat digeser) */
+  const midiFromPoint = useCallback((x: number, y: number): number | null => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const key = el?.closest("[data-midi]") as HTMLElement | null;
+    if (!key || !keysBoxRef.current?.contains(key)) return null;
+    const m = Number(key.dataset.midi);
+    return Number.isFinite(m) ? m : null;
+  }, []);
+
+  /* keyboard komputer: tahan = sustain, lepas = stop */
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.repeat || (e.target as HTMLElement)?.tagName === "INPUT") return;
       const k = KEY_ROWS.find((x) => x.code === e.code);
       if (!k) return;
       const midi = 12 * (octave + 1) + k.off;
-      setPressed((p) => (p.includes(midi) ? p : [...p, midi]));
-      trigger(midi);
+      if (keyHeld.current.has(midi)) return;
+      const voice = noteOn(midi);
+      if (voice) {
+        keyHeld.current.set(midi, { midi, voice });
+        addVisual(midi);
+      }
     };
     const up = (e: KeyboardEvent) => {
       const k = KEY_ROWS.find((x) => x.code === e.code);
       if (!k) return;
       const midi = 12 * (octave + 1) + k.off;
-      setPressed((p) => p.filter((x) => x !== midi));
+      const cur = keyHeld.current.get(midi);
+      if (cur) {
+        keyHeld.current.delete(midi);
+        cur.voice.release();
+      }
+      removeVisual(midi);
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -99,7 +185,17 @@ export function KbdPanel() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [octave, trigger]);
+  }, [octave, noteOn, addVisual, removeVisual]);
+
+  /* lepas semua nada saat panel ditutup / komponen unmount */
+  useEffect(() => {
+    return () => {
+      for (const h of ptrHeld.current.values()) h.voice.release();
+      ptrHeld.current.clear();
+      for (const h of keyHeld.current.values()) h.voice.release();
+      keyHeld.current.clear();
+    };
+  }, []);
 
   const base = 12 * (octave + 1);
   const whites: number[] = [];
@@ -161,21 +257,40 @@ export function KbdPanel() {
             </button>
           </div>
         </div>
-        <div className="keyboardkeyboardcontroller" id="kbdKeys">
+        {/* handler di container: tekan = bunyi + sustain, geser = glissando, lepas = stop */}
+        <div
+          className="keyboardkeyboardcontroller"
+          id="kbdKeys"
+          ref={keysBoxRef}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            try {
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            } catch {
+              /* pointer sintetis */
+            }
+            const midi = midiFromPoint(e.clientX, e.clientY);
+            if (midi != null) pressAt(e.pointerId, midi);
+          }}
+          onPointerMove={(e) => {
+            if (!ptrHeld.current.has(e.pointerId)) return;
+            const midi = midiFromPoint(e.clientX, e.clientY);
+            if (midi != null) pressAt(e.pointerId, midi); // glissando: tuts baru bunyi, lama berhenti
+            else releasePointer(e.pointerId); // keluar area keyboard = nada berhenti
+          }}
+          onPointerUp={(e) => releasePointer(e.pointerId)}
+          onPointerCancel={(e) => releasePointer(e.pointerId)}
+        >
           <div className="scrollable" style={{ transform: `translateX(0px)` }}>
             <div className="keys">
               {whites.map((midi, i) => (
                 <button
                   key={midi}
+                  type="button"
+                  data-midi={midi}
                   className={`whitekey${pressed.includes(midi) ? " pressed" : ""} unhighlighted${midi % 12 === 0 ? " pitch-visible" : ""}`}
                   aria-label={`Nada ${midi}`}
                   style={{ left: i * 68 }}
-                  onPointerDown={() => {
-                    setPressed((p) => [...p, midi]);
-                    trigger(midi);
-                  }}
-                  onPointerUp={() => setPressed((p) => p.filter((x) => x !== midi))}
-                  onPointerLeave={() => setPressed((p) => p.filter((x) => x !== midi))}
                 >
                   <span className="pitch-label">
                     {midi % 12 === 0 ? `C${Math.floor(midi / 12) - 1}` : ""}
@@ -190,16 +305,11 @@ export function KbdPanel() {
               {blacks.map((k) => (
                 <button
                   key={k.midi}
+                  type="button"
+                  data-midi={k.midi}
                   className={`blackkey${pressed.includes(k.midi) ? " pressed" : ""} unhighlighted`}
                   aria-label="Nada hitam"
                   style={{ left: k.left }}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    setPressed((p) => [...p, k.midi]);
-                    trigger(k.midi);
-                  }}
-                  onPointerUp={() => setPressed((p) => p.filter((x) => x !== k.midi))}
-                  onPointerLeave={() => setPressed((p) => p.filter((x) => x !== k.midi))}
                 >
                   {labelOf(k.midi) && (
                     <span className="keycap keycap--black" aria-hidden="true">

@@ -17,6 +17,12 @@ export interface ActiveVoice {
   stop: (when?: number) => void;
 }
 
+/* Nada ditahan (note-on): bersuara TERUS selama ditekan, berhenti saat release() (note-off).
+   Dipakai keyboard virtual & tuts piano roll supaya bunyi sustain seperti piano asli. */
+export interface HeldVoice {
+  release: () => void;
+}
+
 export class MashvoxEngine {
   ctx: AudioContext | null = null;
   master!: GainNode;
@@ -502,6 +508,196 @@ export class MashvoxEngine {
       }
     };
     return { stop: () => oscs.forEach((o) => { try { o.stop(); } catch { /* noop */ } }) };
+  }
+
+  /* ---------- Nada ditahan (sustain): bersuara terus sampai release / batas wajar ---------- */
+
+  /** Synth Supersaw sustain: bunyi terus selama ditahan, berhenti mulus saat release. */
+  playSynthNoteHold(trackId: string, pitch: number, vel = 0.8): HeldVoice {
+    const ctx = this.ensure();
+    const tn = this.tracks.get(trackId);
+    if (!tn) return { release: () => undefined };
+    const freq = 440 * Math.pow(2, (pitch + this._pitchProject - 69) / 12);
+    const t = ctx.currentTime;
+    const level = Math.max(0.001, vel * 0.28);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(level, t + 0.02);
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 6200;
+    filter.Q.value = 0.8;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = 0;
+    g.connect(filter);
+    filter.connect(pan);
+    pan.connect(tn.input);
+    const oscs: OscillatorNode[] = [];
+    const detunes = [-14, -9, -5, 0, 5, 9, 14];
+    for (const dt of detunes) {
+      const o = ctx.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = freq;
+      o.detune.value = dt;
+      const og = ctx.createGain();
+      og.gain.value = 0.18;
+      o.connect(og);
+      og.connect(g);
+      o.start(t);
+      oscs.push(o);
+    }
+    let released = false;
+    let guard = 0;
+    const cleanup = () => {
+      if (guard) window.clearTimeout(guard);
+      try {
+        g.disconnect();
+        filter.disconnect();
+        pan.disconnect();
+      } catch {
+        /* noop */
+      }
+    };
+    oscs[0].onended = cleanup;
+    const voice: HeldVoice = {
+      release: () => {
+        if (released) return;
+        released = true;
+        const now = ctx.currentTime;
+        try {
+          g.gain.cancelScheduledValues(now);
+          g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+        } catch {
+          /* noop */
+        }
+        oscs.forEach((o) => {
+          try {
+            o.stop(now + 0.2);
+          } catch {
+            /* noop */
+          }
+        });
+      },
+    };
+    /* pengaman: bila pointerup hilang, lepas otomatis (batas wajar 20 detik) */
+    guard = window.setTimeout(() => voice.release(), 20000);
+    return voice;
+  }
+
+  /** Sample DERIZ sustain: sample di-LOOP selama ditahan, fade out saat release. */
+  playSampleNoteHold(trackId: string, pitch: number, vel = 0.8): HeldVoice {
+    const ctx = this.ensure();
+    const track = this.getTracks().find((t) => t.id === trackId);
+    const tn = this.tracks.get(trackId);
+    if (!track || !tn) return { release: () => undefined };
+    const bufId = track.derizBufId;
+    const buf = bufId ? this.buffers.get(bufId) : null;
+    if (!buf) return this.playSynthNoteHold(trackId, pitch, Math.max(0.12, vel * 0.35));
+    const base = track.derizBase ?? 60;
+    const speed = Math.max(0.25, Math.min(4, track.derizSpeed ?? 1));
+    const semis = track.derizPitch ?? 0;
+    const rate =
+      Math.pow(2, (pitch - base) / 12) * speed * Math.pow(2, (semis + this._pitchProject) / 12);
+    const vol = Math.max(0, Math.min(1.5, track.derizVol ?? 0.8));
+    const peak = Math.max(0.001, vel * vol * 0.9);
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true; // sustain: ulangi sample selama ditahan
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    src.connect(g);
+    g.connect(tn.input);
+    src.start(t);
+    let released = false;
+    let guard = 0;
+    src.onended = () => {
+      if (guard) window.clearTimeout(guard);
+      try {
+        g.disconnect();
+      } catch {
+        /* noop */
+      }
+    };
+    const voice: HeldVoice = {
+      release: () => {
+        if (released) return;
+        released = true;
+        const now = ctx.currentTime;
+        try {
+          g.gain.cancelScheduledValues(now);
+          g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        } catch {
+          /* noop */
+        }
+        try {
+          src.stop(now + 0.18);
+        } catch {
+          /* noop */
+        }
+      },
+    };
+    guard = window.setTimeout(() => voice.release(), 15000);
+    return voice;
+  }
+
+  /** Buffer vokal/VOXBOX sustain: buffer berbunyi sampai habis natural (batas wajar),
+      dilepas lebih awal = berhenti dengan fade pendek. */
+  playBufferNoteHold(
+    trackId: string,
+    bufferId: string,
+    semis: number,
+    gainMul = 1,
+    pan = 0.5
+  ): HeldVoice {
+    const ctx = this.ensure();
+    const buf = this.buffers.get(bufferId);
+    const tn = this.tracks.get(trackId);
+    if (!buf || !tn) return { release: () => undefined };
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.pow(2, semis / 12);
+    const g = ctx.createGain();
+    g.gain.value = gainMul;
+    const p = ctx.createStereoPanner();
+    p.pan.value = pan * 2 - 1;
+    src.connect(g);
+    g.connect(p);
+    p.connect(tn.input);
+    const t = ctx.currentTime;
+    src.start(t);
+    let released = false;
+    src.onended = () => {
+      try {
+        g.disconnect();
+        p.disconnect();
+      } catch {
+        /* noop */
+      }
+    };
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        const now = ctx.currentTime;
+        try {
+          g.gain.cancelScheduledValues(now);
+          g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+        } catch {
+          /* noop */
+        }
+        try {
+          src.stop(now + 0.12);
+        } catch {
+          /* noop */
+        }
+      },
+    };
   }
 
   click(when: number, accent: boolean) {

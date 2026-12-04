@@ -19,6 +19,7 @@ import {
 } from "@/lib/mashvox/types";
 
 const RULER_H = 48;
+const LANE_H = 64; // sama dengan var(--lane)
 
 /* Waveform SVG seperti demo: path fill mengikuti var(--wave-fill) */
 function WavePath({ bufferId }: { bufferId: string }) {
@@ -118,6 +119,25 @@ export function Timeline() {
   const wsRef = useRef<HTMLElement | null>(null);
   const dragging = useRef(false);
   const clipResize = useRef<{ id: string; x0: number; bars0: number } | null>(null);
+  /* drag pindah clip (kiri/kanan/antar-lane) — interaksi seperti playlist FL Studio */
+  const clipDrag = useRef<{
+    id: string;
+    x0: number;
+    y0: number;
+    startBar0: number;
+    len0: number;
+    trackIdx0: number;
+    moved: boolean;
+    patEl: HTMLElement;
+  } | null>(null);
+  /* trim tepi kiri clip: geser startBar, tepi kanan tetap */
+  const clipTrim = useRef<{
+    x0: number;
+    startBar0: number;
+    len0: number;
+    id: string;
+    patEl: HTMLElement;
+  } | null>(null);
   const pinch = useRef<{
     d0: number; cx0: number; sl0: number; px0: number; on: boolean;
   } | null>(null);
@@ -271,6 +291,115 @@ export function Timeline() {
 
   const bars = useMemo(() => Array.from({ length: totalBars }, (_, i) => i + 1), [totalBars]);
 
+  /* ---------- drag pindah clip: tekan & geser ke kiri/kanan, bahkan pindah lane ---------- */
+  const startClipDrag = (e: React.PointerEvent, c: Clip) => {
+    const st0 = useMash.getState();
+    const patEl = e.currentTarget as HTMLElement;
+    clipDrag.current = {
+      id: c.id,
+      x0: e.clientX,
+      y0: e.clientY,
+      startBar0: c.startBar,
+      len0: c.lengthBars,
+      trackIdx0: Math.max(0, st0.tracks.findIndex((t) => t.id === c.trackId)),
+      moved: false,
+      patEl,
+    };
+    patEl.classList.add("is-dragging");
+    try {
+      patEl.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* noop */
+    }
+    const move = (ev: PointerEvent) => {
+      const d = clipDrag.current;
+      if (!d) return;
+      const dx = ev.clientX - d.x0;
+      const dy = ev.clientY - d.y0;
+      if (!d.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return; // dead-zone: masih dianggap tap
+      d.moved = true;
+      const snap = useMash.getState().snapOn;
+      let nextBar = d.startBar0 + dx / pxBar;
+      if (snap) nextBar = Math.round(nextBar);
+      else nextBar = Math.round(nextBar * 100) / 100; // bebas, halus
+      nextBar = Math.max(0, Math.min(LIMITS.bars - d.len0, nextBar));
+      const st = useMash.getState();
+      const tIdx = Math.max(
+        0,
+        Math.min(st.tracks.length - 1, d.trackIdx0 + Math.round(dy / LANE_H))
+      );
+      const target = st.tracks[tIdx];
+      useMash.setState((cur) => ({
+        clips: cur.clips.map((x) =>
+          x.id === d.id
+            ? { ...x, startBar: nextBar, trackId: target?.id ?? x.trackId }
+            : x
+        ),
+      }));
+    };
+    const up = () => {
+      const d = clipDrag.current;
+      clipDrag.current = null;
+      d?.patEl.classList.remove("is-dragging");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      useMash.getState().saveSnapshot();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
+  /* ---------- trim tepi kiri: geser mulai clip, tepi kanan tetap ---------- */
+  const startClipTrim = (e: React.PointerEvent, c: Clip) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const patEl = (e.currentTarget as HTMLElement).closest(".pattern") as HTMLElement;
+    clipTrim.current = {
+      id: c.id,
+      x0: e.clientX,
+      startBar0: c.startBar,
+      len0: c.lengthBars,
+      patEl,
+    };
+    patEl.classList.add("is-resizing");
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    } catch {
+      /* noop */
+    }
+    const move = (ev: PointerEvent) => {
+      const d = clipTrim.current;
+      if (!d) return;
+      const snap = useMash.getState().snapOn;
+      let ns = d.startBar0 + (ev.clientX - d.x0) / pxBar;
+      if (snap) ns = Math.round(ns);
+      else ns = Math.round(ns * 100) / 100;
+      const minStart = 0;
+      const maxStart = d.startBar0 + d.len0 - 1; // minimal sisa 1 bar
+      ns = Math.max(minStart, Math.min(maxStart, ns));
+      const nlen = Math.max(1, Math.round((d.startBar0 + d.len0 - ns) * 100) / 100);
+      useMash.setState((cur) => ({
+        clips: cur.clips.map((x) =>
+          x.id === d.id ? { ...x, startBar: ns, lengthBars: nlen } : x
+        ),
+      }));
+    };
+    const up = () => {
+      const d = clipTrim.current;
+      clipTrim.current = null;
+      d?.patEl.classList.remove("is-resizing");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      useMash.getState().saveSnapshot();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
   /* tarik titik putih di tepi kanan clip = ubah panjang clip (paritas demo asli) */
   const startClipResize = (e: React.PointerEvent, c: Clip) => {
     e.stopPropagation();
@@ -386,6 +515,7 @@ export function Timeline() {
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       useMash.setState({ selectedClipId: c.id, selectedTrackId: c.trackId, laneTap: null });
+                      startClipDrag(e, c); // geser kiri/kanan/antar-lane langsung dari clip
                     }}
                     role="button"
                     aria-label={c.name}
@@ -394,6 +524,14 @@ export function Timeline() {
                       <AudioPattern clip={c} />
                     ) : (
                       <MidiPattern clip={c} pxBar={pxBar} />
+                    )}
+                    {selected && (
+                      <div
+                        className="pattern__handle pattern__handle--l"
+                        title="Tarik tepi kiri untuk menggeser awal clip"
+                        aria-label="Awal clip"
+                        onPointerDown={(e) => startClipTrim(e, c)}
+                      />
                     )}
                     {selected && (
                       <div

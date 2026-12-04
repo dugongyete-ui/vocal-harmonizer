@@ -1473,6 +1473,24 @@ html.dock-collapsed .kbd.is-open {
   right: 10px;
 }
 
+/* --- handle tepi kiri clip: geser awal clip (trim), tepi kanan tetap --- */
+.pattern__handle--l {
+  left: auto;
+  right: 100%;
+}
+.pattern__handle--l::before {
+  left: auto;
+  right: 6px;
+}
+.pattern.handle-inside .pattern__handle--l {
+  left: 0;
+  right: auto;
+}
+.pattern.handle-inside .pattern__handle--l::before {
+  left: 10px;
+  right: auto;
+}
+
 /* --- handle titik putih di tepi kanan note piano roll --- */
 .pr__handle {
   position: absolute;

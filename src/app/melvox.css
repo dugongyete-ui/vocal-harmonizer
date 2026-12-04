@@ -240,7 +240,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 @keyframes patternIn{0%{opacity:0;transform:scale(.12,.55)}55%{opacity:1}100%{opacity:1;transform:none}}
 @keyframes cardIn{0%{opacity:0;transform:scale(.6)}55%{opacity:1;transform:scale(1.1)}100%{opacity:1;transform:none}}
 .lane{position:relative;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
-.pattern{position:absolute;top:0;bottom:1px;z-index:1;border-radius:8px;overflow:visible;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none;
+.pattern{position:absolute;top:0;bottom:1px;z-index:1;border-radius:8px;overflow:visible;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;
   background-color:var(--track-color,var(--accent));
   background-image:linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px);background-size:var(--bar) 100%;
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transform-origin:left center;
@@ -303,6 +303,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 .pattern.is-resizing .pattern__handle::before,.pattern.is-selected .pattern__handle:active::before{transform:scale(1.25);transition-delay:0s;box-shadow:0 2px 8px rgba(0,0,0,.55),0 0 0 7px rgba(255,255,255,.25)}
 .pattern.handle-inside .pattern__handle{left:auto;right:0}
 .pattern.handle-inside .pattern__handle::before{left:auto;right:10px}
+/* handle tepi kiri: geser awal clip (trim) — cermin dari handle kanan */
+.pattern__handle--l{left:auto;right:100%;}
+.pattern__handle--l::before{left:auto;right:6px}
+.pattern__handle--l::before{transform:translateX(12px) scale(.2)}
+.pattern.is-selected .pattern__handle--l::before{opacity:1;transform:none}
+.pattern.handle-inside .pattern__handle--l{right:auto;left:0}
+.pattern.handle-inside .pattern__handle--l::before{right:auto;left:10px}
 .pattern.is-resizing{cursor:ew-resize}
 .pattern.is-snapping{transition:width .22s var(--ease-out),filter .2s ease,transform .25s var(--ease-spring),background-color .45s var(--ease-inout)}
 

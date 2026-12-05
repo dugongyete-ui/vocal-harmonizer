@@ -119,17 +119,21 @@ export function Timeline() {
   const wsRef = useRef<HTMLElement | null>(null);
   const dragging = useRef(false);
   const clipResize = useRef<{ id: string; x0: number; bars0: number } | null>(null);
-  /* drag pindah clip (kiri/kanan/antar-lane) — interaksi seperti playlist FL Studio */
+  /* drag pindah clip (kiri/kanan/antar-lane) — interaksi seperti playlist FL Studio:
+     clip menempel di jari (position-based), snap ke bar SAAT JARI DILEPAS,
+     auto-scroll kalau jari mendorong ke tepi layar kiri/kanan */
   const clipDrag = useRef<{
     id: string;
     x0: number;
     y0: number;
-    startBar0: number;
+    px: number;
+    py: number;
+    grabOffset: number; // offset jari ke tepi kiri clip (dalam bar)
     len0: number;
-    trackIdx0: number;
     moved: boolean;
-    patEl: HTMLElement;
+    lastEl: HTMLElement | null;
   } | null>(null);
+  const dragRaf = useRef(0);
   /* trim tepi kiri clip: geser startBar, tepi kanan tetap */
   const clipTrim = useRef<{
     x0: number;
@@ -291,42 +295,45 @@ export function Timeline() {
 
   const bars = useMemo(() => Array.from({ length: totalBars }, (_, i) => i + 1), [totalBars]);
 
-  /* ---------- drag pindah clip: tekan & geser ke kiri/kanan, bahkan pindah lane ---------- */
+  /* ---------- drag pindah clip: geser bebas ke kiri/kanan/antar-lane ---------- */
   const startClipDrag = (e: React.PointerEvent, c: Clip) => {
-    const st0 = useMash.getState();
-    const patEl = e.currentTarget as HTMLElement;
+    const host = document.getElementById("lanes");
+    if (!host) return;
+    const hr = host.getBoundingClientRect();
+    // posisi jari di dalam clip (bar) — clip jadi "menempel" di jari
+    const grabOffset = Math.max(0, (e.clientX - (hr.left + c.startBar * pxBar)) / pxBar);
     clipDrag.current = {
       id: c.id,
       x0: e.clientX,
       y0: e.clientY,
-      startBar0: c.startBar,
+      px: e.clientX,
+      py: e.clientY,
+      grabOffset,
       len0: c.lengthBars,
-      trackIdx0: Math.max(0, st0.tracks.findIndex((t) => t.id === c.trackId)),
       moved: false,
-      patEl,
+      lastEl: e.currentTarget as HTMLElement,
     };
-    patEl.classList.add("is-dragging");
+    (e.currentTarget as HTMLElement).classList.add("is-dragging");
     try {
-      patEl.setPointerCapture?.(e.pointerId);
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     } catch {
       /* noop */
     }
-    const move = (ev: PointerEvent) => {
+
+    const applyFromPointer = (cx: number, cy: number) => {
       const d = clipDrag.current;
       if (!d) return;
-      const dx = ev.clientX - d.x0;
-      const dy = ev.clientY - d.y0;
-      if (!d.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return; // dead-zone: masih dianggap tap
-      d.moved = true;
-      const snap = useMash.getState().snapOn;
-      let nextBar = d.startBar0 + dx / pxBar;
-      if (snap) nextBar = Math.round(nextBar);
-      else nextBar = Math.round(nextBar * 100) / 100; // bebas, halus
+      const h = document.getElementById("lanes");
+      if (!h) return;
+      const r = h.getBoundingClientRect();
+      const pxb = useMash.getState().tlPxBar;
+      let nextBar = (cx - r.left) / pxb - d.grabOffset;
+      nextBar = Math.round(nextBar * 100) / 100; // halus: snap final dilakukan saat jari dilepas
       nextBar = Math.max(0, Math.min(LIMITS.bars - d.len0, nextBar));
       const st = useMash.getState();
       const tIdx = Math.max(
         0,
-        Math.min(st.tracks.length - 1, d.trackIdx0 + Math.round(dy / LANE_H))
+        Math.min(st.tracks.length - 1, Math.floor((cy - r.top) / LANE_H))
       );
       const target = st.tracks[tIdx];
       useMash.setState((cur) => ({
@@ -336,15 +343,76 @@ export function Timeline() {
             : x
         ),
       }));
+      // visual is-dragging ikut pindah lane (element bisa ke-remount)
+      const el = h.querySelector(
+        `[data-au-id="${d.id}"], [data-clip="${d.id}"]`
+      ) as HTMLElement | null;
+      if (el && el !== d.lastEl) {
+        d.lastEl?.classList.remove("is-dragging");
+        el.classList.add("is-dragging");
+        d.lastEl = el;
+      }
+    };
+
+    /* auto-scroll saat jari menekan tepi kiri/kanan workspace */
+    const tick = () => {
+      const d = clipDrag.current;
+      const ws = wsRef.current;
+      if (!d || !ws || !d.moved) {
+        dragRaf.current = 0;
+        return;
+      }
+      const r = ws.getBoundingClientRect();
+      const m = 64;
+      let dxs = 0;
+      if (d.px - r.left < m) dxs = -Math.ceil((m - (d.px - r.left)) / 3);
+      else if (r.right - d.px < m) dxs = Math.ceil((m - (r.right - d.px)) / 3);
+      if (dxs) {
+        const max = ws.scrollWidth - ws.clientWidth;
+        const next = Math.max(0, Math.min(max, ws.scrollLeft + dxs));
+        if (next !== ws.scrollLeft) {
+          ws.scrollLeft = next;
+          applyFromPointer(d.px, d.py);
+        }
+      }
+      dragRaf.current = requestAnimationFrame(tick);
+    };
+
+    const move = (ev: PointerEvent) => {
+      const d = clipDrag.current;
+      if (!d) return;
+      d.px = ev.clientX;
+      d.py = ev.clientY;
+      const ddx = ev.clientX - d.x0;
+      const ddy = ev.clientY - d.y0;
+      if (!d.moved && Math.abs(ddx) < 4 && Math.abs(ddy) < 4) return; // dead-zone: masih dianggap tap
+      d.moved = true;
+      applyFromPointer(ev.clientX, ev.clientY);
+      if (!dragRaf.current) dragRaf.current = requestAnimationFrame(tick);
     };
     const up = () => {
       const d = clipDrag.current;
       clipDrag.current = null;
-      d?.patEl.classList.remove("is-dragging");
+      if (dragRaf.current) {
+        cancelAnimationFrame(dragRaf.current);
+        dragRaf.current = 0;
+      }
+      d?.lastEl?.classList.remove("is-dragging");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      useMash.getState().saveSnapshot();
+      if (d?.moved) {
+        // snap final ke bar saat jari dilepas (jika snap aktif) — seperti FL Studio
+        useMash.setState((cur) => ({
+          clips: cur.clips.map((x) => {
+            if (x.id !== d.id) return x;
+            if (!useMash.getState().snapOn) return x;
+            const sb = Math.max(0, Math.min(LIMITS.bars - x.lengthBars, Math.round(x.startBar)));
+            return sb === x.startBar ? x : { ...x, startBar: sb };
+          }),
+        }));
+        useMash.getState().saveSnapshot();
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -372,10 +440,8 @@ export function Timeline() {
     const move = (ev: PointerEvent) => {
       const d = clipTrim.current;
       if (!d) return;
-      const snap = useMash.getState().snapOn;
-      let ns = d.startBar0 + (ev.clientX - d.x0) / pxBar;
-      if (snap) ns = Math.round(ns);
-      else ns = Math.round(ns * 100) / 100;
+      let ns = d.startBar0 + (ev.clientX - d.x0) / useMash.getState().tlPxBar;
+      ns = Math.round(ns * 100) / 100; // halus saat digeser, snap final saat dilepas
       const minStart = 0;
       const maxStart = d.startBar0 + d.len0 - 1; // minimal sisa 1 bar
       ns = Math.max(minStart, Math.min(maxStart, ns));
@@ -393,6 +459,16 @@ export function Timeline() {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      if (d && useMash.getState().snapOn) {
+        useMash.setState((cur) => ({
+          clips: cur.clips.map((x) => {
+            if (x.id !== d.id) return x;
+            const sb = Math.max(0, Math.min(d.startBar0 + d.len0 - 1, Math.round(x.startBar)));
+            const lb = Math.max(1, Math.round(d.startBar0 + d.len0 - sb));
+            return { ...x, startBar: sb, lengthBars: lb };
+          }),
+        }));
+      }
       useMash.getState().saveSnapshot();
     };
     window.addEventListener("pointermove", move);

@@ -232,6 +232,21 @@ export function MenuOverlay() {
                 sama dengan durasi lagu. Jangan tutup atau pindah tab.
               </p>
             </div>
+            <div className="mp__card mp__item mp__set" style={{ "--i": 2 } as React.CSSProperties}>
+              <strong className="mp__cardtitle">Paket Harmor asli (hasil ekstraksi FL Studio)</strong>
+              <a className="mp__expbtn" href="/Harmor_Complete_Package.zip" download>
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M12 4 v11 M8.5 11.5 L12 15 l3.5-3.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M5 13 v5 a2 2 0 0 0 2 2 h10 a2 2 0 0 0 2-2 v-5" strokeLinecap="round" />
+                </svg>
+                Download ZIP — 14 MB (610 file)
+              </a>
+              <p className="mp__hint">
+                Harmor &amp; Edison asli diekstrak dari installer FL Studio 26.2 (NSISBI): engine DLL,
+                340 preset .fst (Pad/Lead/Bass/Resynthesis tutorial), 147 timbre map .fnv, sample speech.
+                Referensi untuk engine harmor Android.
+              </p>
+            </div>
           </div>
 
           {/* SETTINGS */}

@@ -16,7 +16,7 @@ export const FX_DEFAULTS: Record<
   FxType,
   { label: string; params: Record<string, number> }
 > = {
-  voxbox: { label: "VOXBOX", params: { speed: 1, pitch: 0, volume: 0.8 } },
+  voxbox: { label: "VOXBOX", params: { speed: 1, pitch: 0, volume: 0.8, formant: 0.5 } },
   reverb: {
     label: "Reverb",
     params: { pre: 0, size: 2.2, mix: 30, tone: 20000, lowcut: 20 },
@@ -51,7 +51,10 @@ export interface MashState {
   // menus/overlays
   addTrackOpen: boolean;
   laneTap: { trackId: string; bar: number } | null;
-  voxboxBuffers: Record<string, { id: string; name: string; dur: number; basePitch: number }>;
+  voxboxBuffers: Record<
+    string,
+    { id: string; name: string; dur: number; basePitch: number; formantBufId?: string }
+  >;
   fxPage: "plugin" | "effect";
   overlayFxId: string | null;
   prOpen: boolean;

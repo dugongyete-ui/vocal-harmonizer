@@ -73,3 +73,11 @@ public/output/
 # hasil render test (tidak untuk repo public)
 public/*.mp3
 public/*.wav
+
+# capacitor android build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json

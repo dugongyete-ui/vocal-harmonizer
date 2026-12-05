@@ -134,19 +134,23 @@ function refinePeriod(x: Float32Array, pos: number, T0: number, srcLen: number):
   return best;
 }
 
-/** TD-PSOLA pitch shift: durasi dipertahankan persis, pitch = input x ratioCurve. */
+/** TD-PSOLA pitch shift: pitch = input x ratioCurve.
+ *  outLen: panjang output sampel (default = input) — dipakai shiftFormants
+ *  supaya durasi hasil resample+PSOLA kembali persis ke durasi asli. */
 export function psolaShift(
   ctx: BaseAudioContext,
   input: AudioBuffer,
   pt: PitchTrack,
   ratioCurve: Float32Array,
-  curveHop: number
+  curveHop: number,
+  outLen?: number
 ): AudioBuffer {
   const sr = input.sampleRate;
   const chs = input.numberOfChannels;
   const srcs: Float32Array[] = [];
   for (let c = 0; c < chs; c++) srcs.push(input.getChannelData(c));
   const srcLen = srcs[0].length;
+  const dstLen = Math.max(64, Math.round(outLen ?? srcLen));
 
   /* --- 1. pitch marks: jalan per-perioda + koreksi ACF lokal --- */
   const marks: number[] = [0];
@@ -164,8 +168,8 @@ export function psolaShift(
 
   /* --- 2. overlap-add pitch-synchronous --- */
   const M = 8192;
-  const outs: Float32Array[] = srcs.map(() => new Float32Array(srcLen + M));
-  const norm = new Float32Array(srcLen + M);
+  const outs: Float32Array[] = srcs.map(() => new Float32Array(dstLen + M));
+  const norm = new Float32Array(dstLen + M);
   const ratioAt = (t: number) => {
     const fi = Math.min(ratioCurve.length - 1, Math.max(0, Math.floor(t / curveHop)));
     const ni = Math.min(ratioCurve.length - 1, fi + 1);
@@ -175,7 +179,7 @@ export function psolaShift(
 
   let u = 0;
   let mi = 0;
-  while (u < srcLen && mi < marks.length - 2) {
+  while (u < dstLen && mi < marks.length - 2) {
     // mark terdekat ke posisi output u (peta waktu 1:1)
     while (mi + 1 < marks.length - 1 && Math.abs(marks[mi + 1] - u) <= Math.abs(marks[mi] - u)) mi++;
     const c = marks[mi];
@@ -189,7 +193,7 @@ export function psolaShift(
       const ip = st + i;
       if (ip < 0 || ip >= srcLen) continue;
       const op = o0 + i;
-      if (op < 0 || op >= srcLen + M) continue;
+      if (op < 0 || op >= dstLen + M) continue;
       const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (gl - 1));
       for (let ch = 0; ch < chs; ch++) {
         outs[ch][op] += srcs[ch][ip] * w;
@@ -199,11 +203,11 @@ export function psolaShift(
     u += hop;
   }
 
-  const out = ctx.createBuffer(chs, srcLen, sr);
+  const out = ctx.createBuffer(chs, dstLen, sr);
   for (let ch = 0; ch < chs; ch++) {
     const dst = out.getChannelData(ch);
     const o = outs[ch];
-    for (let i = 0; i < srcLen; i++) dst[i] = norm[i] > 0.01 ? o[i] / norm[i] : 0;
+    for (let i = 0; i < dstLen; i++) dst[i] = norm[i] > 0.01 ? o[i] / norm[i] : 0;
   }
   return out;
 }
@@ -212,14 +216,45 @@ export function psolaShift(
 export function autotuneShift(
   ctx: BaseAudioContext,
   input: AudioBuffer,
-  opts: { ratioCurve: Float32Array; curveHop: number; pitch?: PitchTrack }
+  opts: { ratioCurve: Float32Array; curveHop: number; pitch?: PitchTrack; outLen?: number }
 ): AudioBuffer {
   const pt = opts.pitch ?? detectPitch(input, 65, 700, 512, 2048);
-  return psolaShift(ctx, input, pt, opts.ratioCurve, opts.curveHop);
+  return psolaShift(ctx, input, pt, opts.ratioCurve, opts.curveHop, opts.outLen);
 }
 
 /** Curve konstan untuk shift semitone tetap lewat jalur autotune. */
 export function constantCurve(len: number, hop: number, semitones: number): Float32Array {
   const n = Math.max(2, Math.ceil(len / hop) + 2);
   return new Float32Array(n).fill(Math.pow(2, semitones / 12));
+}
+
+/**
+ * FORMANT SHIFT murni (paritas Harmor): ubah warna suara TANPA mengubah nada
+ * dan TANPA mengubah durasi.
+ *
+ * Cara kerja (nyata, bukan simulasi):
+ *  1. Resample sinyal dengan faktor F  -> spektrum envelope (formant) ikut xF,
+ *     tapi pitch juga xF dan durasi jadi D/F.
+ *  2. TD-PSOLA pitch-shift balik x 1/F -> pitch kembali ke asli. Karena grain
+ *     PSOLA dibaca pada rate natural (tanpa resample di dalam grain), spektrum
+ *     envelope hasil resample step-1 TETAP terbawa (formant xF).
+ *  3. Durasi: mark input = P/F (sinyal ter-resample), hop output = P' x F
+ *     -> total output = (D/F) x F = D persis.
+ *
+ * ratio > 1: formant naik (suara "kecil", seperti talk box)
+ * ratio < 1: formant turun (suara "besar", seperti pad / choir gelap)
+ */
+export function shiftFormants(
+  ctx: BaseAudioContext,
+  input: AudioBuffer,
+  ratio: number
+): AudioBuffer {
+  if (!Number.isFinite(ratio) || Math.abs(ratio - 1) < 0.01) return input;
+  const r = Math.max(0.5, Math.min(2, ratio));
+  const rs = resampleBuffer(ctx, input, r);
+  const pt = detectPitch(rs, 55, 800, 512, 2048);
+  const curve = constantCurve(rs.length, 512, -12 * Math.log2(r));
+  // beta = 1/r -> outLen = len/r * r = durasi asli persis
+  const outLen = Math.round(rs.length * r);
+  return autotuneShift(ctx, rs, { ratioCurve: curve, curveHop: 512, pitch: pt, outLen });
 }

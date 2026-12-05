@@ -451,6 +451,27 @@ export function MenuOverlay() {
                 tanpa internet. Layak dibungkus jadi APK lewat PWABuilder / Bubblewrap.
               </p>
             </div>
+
+            <div className="mp__card mp__item mp__set" style={{ "--i": 8 } as React.CSSProperties}>
+              <strong className="mp__cardtitle">APK Android (build GitHub Actions)</strong>
+              <p className="mp__hint">
+                Repo ini punya workflow otomatis: setiap push, APK Android langsung di-build lewat
+                Capacitor + Gradle di GitHub Actions. Buka tab Actions di repo, pilih run terbaru,
+                lalu unduh artifact <b>Mashvox-APK</b> (app-debug.apk) dan install di HP.
+              </p>
+              <a
+                className="mp__expbtn"
+                href="https://github.com/dugongyete-ui/vocal-harmonizer/actions"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7 v5 l3.5 2" strokeLinecap="round" />
+                </svg>
+                Buka GitHub Actions (download APK)
+              </a>
+            </div>
           </div>
         </div>
       </div>

@@ -65,13 +65,9 @@ export function KbdPanel() {
       if (!track) return null;
       if (activeVox && activeVbFx) {
         const semis = activeVbFx.params.pitch + (midi - activeVox.basePitch);
-        return engine.playBufferNoteHold(
-          track.id,
-          activeVox.id,
-          semis,
-          activeVbFx.params.volume,
-          0.5
-        );
+        // pakai buffer hasil shift FORMANT kalau ada (nada tetap, warna berubah)
+        const bufId = activeVox.formantBufId || activeVox.id;
+        return engine.playBufferNoteHold(track.id, bufId, semis, activeVbFx.params.volume, 0.5);
       }
       if (track.kind === "supersaw") {
         return engine.playSynthNoteHold(track.id, midi, 0.85);

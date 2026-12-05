@@ -2,10 +2,12 @@
 
 /* FX panel kanan: tab Plugin / Effect + kartu (VOXBOX memakai faceplate gelap
    gaya DERIZ; efek memakai kartu .fxc + knob .fxk) + overlay tengah layar (derizov) */
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMash, FX_DEFAULTS } from "@/lib/mashvox/store";
 import { engine } from "@/lib/mashvox/engine";
 import { LIMITS, type FxInstance } from "@/lib/mashvox/types";
+import { shiftFormants } from "@/lib/mashvox/shift";
+import { renderSpectrogram } from "@/lib/mashvox/fft";
 import { Knob } from "./knob";
 
 const IconPlus = () => (
@@ -31,7 +33,21 @@ const IconExpand = () => (
   </svg>
 );
 
-/* ---------------- VOXBOX (sampler vokal) ---------------- */
+/* ---------------- VOXBOX (sampler vokal — mesin Harmor web) ---------------- */
+
+/* Preset diambil dari nama preset Harmor asli hasil ekstraksi FL Studio:
+   Formant Pad, Talk Box Lead, Human Choir, Ooh Pad, Vocal Ghosts, Pure Vibrato.
+   Nilainya peta ke knob FORMANT (rasio 0.5x..2x) + PITCH. */
+const HARMOR_PRESETS: { name: string; ratio: number; pitch: number }[] = [
+  { name: "Pure", ratio: 1, pitch: 0 },
+  { name: "Talk Box Lead", ratio: 1.5, pitch: 0 },
+  { name: "Vocal Ghosts", ratio: 1.3, pitch: 0 },
+  { name: "Human Choir", ratio: 1.12, pitch: 0 },
+  { name: "Formant Pad", ratio: 0.8, pitch: -1 },
+  { name: "Ooh Pad", ratio: 0.7, pitch: -2 },
+];
+const knobFromRatio = (ratio: number) => 0.5 + Math.log2(ratio) / 2;
+
 function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
   const s = useMash();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -47,7 +63,10 @@ function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
       engine.buffers.set(id, buf);
       // estimasi pitch dasar = C3 (48) -> keyboard memetakan langsung
       useMash.setState((st) => ({
-        voxboxBuffers: { ...st.voxboxBuffers, [fx.id]: { id, name: f.name, dur: buf.duration, basePitch: 48 } },
+        voxboxBuffers: {
+          ...st.voxboxBuffers,
+          [fx.id]: { id, name: f.name, dur: buf.duration, basePitch: 48, formantBufId: undefined },
+        },
         toast: `Audio dimuat: ${f.name}`,
       }));
     } catch {
@@ -59,10 +78,83 @@ function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
 
   const info = s.voxboxBuffers[fx.id];
   const bufId = info?.id;
-  const playAt = (midi: number) => {
+  const stageRef = useRef<HTMLCanvasElement>(null);
+  const fTimer = useRef<number | null>(null);
+  const [fBusy, setFBusy] = useState(false);
+
+  const formantRatio = Math.pow(2, ((fx.params.formant ?? 0.5) - 0.5) * 2);
+  const playBufId = info?.formantBufId || bufId;
+
+  /* IMG spektrogram gaya Harmor: X = waktu, Y = frekuensi, warna = magnitudo */
+  useEffect(() => {
     if (!bufId) return;
+    const cv = stageRef.current;
+    const buf = engine.buffers.get(bufId);
+    if (!cv || !buf) return;
+    const paint = () => renderSpectrogram(cv, buf);
+    paint();
+    const ro = new ResizeObserver(paint);
+    ro.observe(cv);
+    return () => ro.disconnect();
+  }, [bufId]);
+
+  /* Proses FORMANT nyata: resample xF (geser spektrum) lalu TD-PSOLA
+     tarik pitch balik — nada & durasi tetap, warna suara berubah. */
+  const processFormant = useCallback(async () => {
+    const info = useMash.getState().voxboxBuffers[fx.id];
+    const srcBuf = info ? engine.buffers.get(info.id) : null;
+    if (!info || !srcBuf) return;
+    // selalu baca param TERBARU dari store (hindari closure basi saat preset dipilih)
+    const knob = useMash.getState().fx.find((x) => x.id === fx.id)?.params.formant ?? 0.5;
+    const ratio = Math.pow(2, (knob - 0.5) * 2);
+    if (Math.abs(ratio - 1) < 0.02) {
+      if (info.formantBufId) {
+        useMash.setState((st) => ({
+          voxboxBuffers: { ...st.voxboxBuffers, [fx.id]: { ...info, formantBufId: undefined } },
+        }));
+      }
+      return;
+    }
+    setFBusy(true);
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      const out = shiftFormants(engine.ensure(), srcBuf, ratio);
+      const fid = `fb_${fx.id}_${Math.round(ratio * 100)}`;
+      engine.buffers.set(fid, out);
+      useMash.setState((st) => {
+        const inf = st.voxboxBuffers[fx.id];
+        if (!inf) return {};
+        return {
+          voxboxBuffers: { ...st.voxboxBuffers, [fx.id]: { ...inf, formantBufId: fid } },
+          toast: `Formant ${ratio.toFixed(2)}x siap — nada tetap, warna berubah`,
+        };
+      });
+    } finally {
+      setFBusy(false);
+    }
+  }, [fx.id]);
+
+  const scheduleFormant = useCallback(() => {
+    if (fTimer.current) window.clearTimeout(fTimer.current);
+    fTimer.current = window.setTimeout(() => void processFormant(), 450);
+  }, [processFormant]);
+
+  useEffect(() => {
+    return () => {
+      if (fTimer.current) window.clearTimeout(fTimer.current);
+    };
+  }, []);
+
+  const applyPreset = (p: (typeof HARMOR_PRESETS)[number]) => {
+    s.updateFx(fx.id, { params: { ...fx.params, formant: knobFromRatio(p.ratio), pitch: p.pitch } });
+    useMash.setState({ toast: `Preset Harmor: ${p.name}` });
+    window.setTimeout(() => void processFormant(), 60);
+  };
+
+  const playAt = (midi: number) => {
+    if (!playBufId) return;
     const semis = fx.params.pitch + (midi - (info?.basePitch ?? 48));
-    engine.playNoteAt(fx.trackId, bufId, engine.ensure().currentTime, semis, fx.params.volume, 0.5);
+    engine.playNoteAt(fx.trackId, playBufId, engine.ensure().currentTime, semis, fx.params.volume, 0.5);
   };
 
   return (
@@ -121,6 +213,20 @@ function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
               </div>
               <span className="fxc__label">Pitch</span>
             </div>
+            <div className="fxc__cell">
+              <div className="fxk" style={{ width: 50, height: 50 }} data-formant={fBusy ? "busy" : undefined}>
+                <Knob
+                  value={fx.params.formant ?? 0.5}
+                  label={`Formant ${formantRatio.toFixed(2)}x`}
+                  size={50}
+                  onChange={(v) => {
+                    s.updateFxParam(fx.id, "formant", v);
+                    scheduleFormant();
+                  }}
+                />
+              </div>
+              <span className="fxc__label">Formant</span>
+            </div>
           </div>
           <div className="deriz__vol">
             <div className="fxc__cell">
@@ -144,8 +250,40 @@ function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
               if (f) void loadFile(f);
             }}
           >
-            <canvas className="deriz__canvas" aria-hidden="true" />
+            <canvas ref={stageRef} className="deriz__canvas" aria-label="Spektrogram IMG sample" />
             <span className="deriz__scan" aria-hidden="true" />
+            {bufId && (
+              <span
+                style={{
+                  position: "absolute",
+                  top: 6,
+                  left: 8,
+                  zIndex: 3,
+                  fontSize: 9,
+                  letterSpacing: 1.5,
+                  fontWeight: 700,
+                  color: "rgba(255,255,255,.55)",
+                  pointerEvents: "none",
+                }}
+              >
+                IMG
+              </span>
+            )}
+            {fBusy && (
+              <span
+                style={{
+                  position: "absolute",
+                  bottom: 6,
+                  left: 8,
+                  zIndex: 3,
+                  fontSize: 9.5,
+                  color: "#e6c86a",
+                  pointerEvents: "none",
+                }}
+              >
+                memproses formant…
+              </span>
+            )}
             <button className="deriz__up" onClick={() => fileRef.current?.click()}>
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <path d="M12 16 V4 M7 9 l5-5 5 5 M5 20 h14" strokeLinecap="round" strokeLinejoin="round" />
@@ -226,6 +364,26 @@ function VoxboxCard({ fx, expanded }: { fx: FxInstance; expanded: boolean }) {
             )}
           </div>
         </div>
+        {bufId && (
+          <div
+            className="deriz__swapwrap"
+            role="group"
+            aria-label="Preset Harmor (hasil ekstraksi FL Studio)"
+            style={{ marginTop: 10 }}
+          >
+            {HARMOR_PRESETS.map((p) => (
+              <button
+                key={p.name}
+                className="deriz__swap"
+                style={{ fontSize: 10, padding: "4px 9px", letterSpacing: 0.2 }}
+                onClick={() => applyPreset(p)}
+                title={`Formant ${p.ratio.toFixed(2)}x`}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        )}
         {expanded && (
           <div className="voxbox__keys" role="group" aria-label="Keyboard VOXBOX" style={{ marginTop: 12, "--kh": "54px" } as React.CSSProperties}>
             <VoxMiniKeys onKey={playAt} />

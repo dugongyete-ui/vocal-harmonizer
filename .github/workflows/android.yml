@@ -1,0 +1,68 @@
+name: Build Android APK
+
+# Build APK Mashvox otomatis setiap push ke main (atau manual dari tab Actions).
+# Hasil: app-debug.apk siap install di Android + zip web statis (PWA).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build APK (debug)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build web (static export)
+        run: |
+          # route handler server tidak dipakai di APK (semua proses lokal di WebView)
+          rm -rf src/app/api
+          bun run build:static
+          ls -la out | head -20
+
+      - name: Zip web statis (PWA)
+        run: cd out && zip -qr ../mashvox-web.zip . && cd ..
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Sync Capacitor
+        run: bunx cap sync android
+
+      - name: Build APK (assembleDebug)
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mashvox-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload web zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mashvox-Web-PWA
+          path: mashvox-web.zip
+          if-no-files-found: error
